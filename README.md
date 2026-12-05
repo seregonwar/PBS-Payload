@@ -25,6 +25,41 @@
 
 ---
 
+## This fork
+
+This repository is a fork of
+**[seregonwar/PBS-Payload](https://github.com/seregonwar/PBS-Payload)**,
+maintained by [AkiraXleb](https://github.com/AkiraXleb).
+
+Everything that makes the payload work is **seregonwar's** and that of the
+people named in [Credits](#credits): the capture pipeline, the `ptrace`
+process-call technique from John Törnblom's PS5 SDK, and every one of the 24
+firmware profiles, each measured from a memory dump of that exact build. This
+fork adds operator conveniences on top of that work and nothing else.
+
+The license is unchanged: **GPL-3.0-or-later**, see [LICENSE](LICENSE).
+
+### What this fork changes
+
+Modified from the original in November and December 2026, on the `mejoras`
+branch:
+
+| Addition | Where |
+| --- | --- |
+| Optional `/data/pbs/pbs.conf` read at PS5 startup, for port, resolution, bitrate, minqp, audio, controller and log level. Command-line arguments keep priority, and without the file startup behaves exactly as before. | `payload/src/common/config/` |
+| Operational log at `/data/pbs/pbs.log`: levels, a monotonic stamp, a mutex around the write and rotation at 256 KB into a single `pbs.log.1`, so the pair never exceeds 512 KB. A log that cannot be opened, written or rotated never stops the payload. | `payload/src/common/log/` |
+| Host regressions for both, registered in `tools/test_ps4_host.sh` and passing under AddressSanitizer, UndefinedBehaviorSanitizer and ThreadSanitizer. | `tests/common/` |
+
+### What this fork does not touch
+
+The capture path, the per-firmware offset tables (`platform/*/offset/`), the
+memory patching and the list of supported firmwares are untouched. **No
+firmware support was added, removed or altered**, and the fail-closed rule for
+an unknown build still holds. The problem index in
+`common/diagnostics/problem_log.h` remains the single recorder inside the
+capture loop; the new log is for control-path events only.
+
+
 ## Repository architecture
 
 The console program is split by responsibility under `payload/src/common/` and
