@@ -32,6 +32,7 @@ python3 -m unittest discover -s tests -p test_ps4_672_layout.py
 python3 -m unittest discover -s tests -p test_embed_assets.py
 python3 -m unittest discover -s tests -p test_ps5_dump_names.py
 run layout-runtime -DPBS_PS4_DYNAMIC_LAYOUT=1 -DPBS_TEST_CONTROL -DKERNEL_IMAGE_SIZE=0x100000 tests/ps4/system/layout_runtime.c payload/src/platform/ps4/system/layout_runtime.c
+run layout-policy -DPBS_PS4_DYNAMIC_LAYOUT=1 -DPBS_TEST_CONTROL -DKERNEL_IMAGE_SIZE=0x100000 tests/ps4/system/layout_policy.c payload/src/platform/ps4/system/layout_runtime.c
 run export-reader tests/ps4/capture/export_reader.c payload/src/platform/ps4/capture/export_reader.c
 run remote-exported -DPBS_PS4 -DPBS_PS4_REMOTE_AVCAP=1 -DPBS_PS4_WORKER_BOOT=1 -DPBS_PS4_EXPORTED_READ=1 tests/ps4/capture/remote_exported.c payload/src/platform/ps4/capture/remote.c payload/src/platform/ps4/capture/export_reader.c
 run snapshot -DPBS_PS4 tests/ps4/diagnostics/snapshot.c payload/src/platform/ps4/diagnostics/snapshot.c
@@ -57,6 +58,7 @@ run ps5-worker tests/ps5/worker_boot.c payload/src/platform/ps5/worker.c payload
 "$out/ps5-worker" handle-read
 "$out/ps5-worker" exit-failure
 run ps5-capture-fallback tests/ps5/test_capture_fallback.c
+run ps5-session-report tests/ps5/session_report.c payload/src/platform/ps5/session_report.c payload/src/common/diagnostics/problem_log.c
 run worker-probe -DPBS_PS4 tests/ps4/diagnostics/worker_probe.c payload/src/platform/ps4/diagnostics/worker_probe.c
 for worker in 0 1; do
   run control-$worker -DPBS_TEST_CONTROL -DPBS_PS4 -DPBS_PS4_REMOTE_AVCAP=1 -DPBS_PS4_WORKER_BOOT=$worker tests/ps4/system/control_rollback.c payload/src/platform/ps4/system/control.c
@@ -92,6 +94,7 @@ run http-shutdown -pthread tests/http/shutdown.c payload/src/common/http/server.
 run http-frame-rate -pthread tests/http/frame_rate.c payload/src/common/http/server.c payload/src/common/input/controller.c
 run http-port-scan -pthread tests/http/port_scan.c payload/src/common/http/server.c payload/src/common/input/controller.c
 run http-banner -pthread tests/http/banner.c payload/src/common/http/server.c payload/src/common/input/controller.c
+run http-standard-endpoints -pthread tests/http/standard_endpoints.c payload/src/common/http/server.c payload/src/common/input/controller.c
 run http-keyframe-refresh -pthread -Wl,--wrap=clock_gettime tests/http/keyframe_refresh.c payload/src/common/http/server.c payload/src/common/input/controller.c
 run http-stream-jitter -pthread -Wl,--wrap=send -Wl,--wrap=sendto tests/http/stream_jitter.c payload/src/common/http/server.c payload/src/common/input/controller.c
 "$out/http-stream-jitter" --rtp

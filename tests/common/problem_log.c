@@ -26,6 +26,11 @@ static void verify_code_dictionary(void) {
   assert(!strcmp(pbs_problem_code_name((int)0x80bf0011u), "VencQueueState"));
   assert(!strcmp(pbs_problem_code_name((int)0x80020003u), "KernelEsrch"));
   assert(!strcmp(pbs_problem_code_name((int)0x8002003cu), "KernelTimedOut"));
+  assert(!strcmp(pbs_problem_code_name((int)0x81950008u), "Avcap2ProfileRejected"));
+  assert(strstr(pbs_problem_code_hint((int)0x81950008u), "1080p"));
+  assert(!strcmp(pbs_problem_code_name((int)0x81950001u), "Avcap2RequestRejected"));
+  assert(!strcmp(pbs_problem_code_name((int)0x819b0007u), "ArbitratorCallbackRegistered"));
+  assert(!strcmp(pbs_problem_code_name((int)0x80c78000u), "VencOpenFailed"));
   /* Every curated code must carry an operator hint: the index exists to be
    * actionable without opening the RE notes. */
   const unsigned codes[] = {0x80020003u, 0x8002003cu, 0x80a70001u, 0x80a70002u,

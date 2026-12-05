@@ -142,6 +142,13 @@ class DiagnosisTest(unittest.TestCase):
         self.assertEqual(result["primary"]["id"], "crash")
         self.assertIn("rip=0000000000401234", result["primary"]["detail"])
 
+    def test_ps5_crash_line_with_signal_name_is_a_crash(self):
+        report = CRASH_RUN.replace("CRASH sig=0b rip=", "CRASH sig=0b (SIGSEGV) rip=")
+        self.assertIn("(SIGSEGV)", report)
+        result = diagnose.diagnose(report)
+        self.assertEqual(result["verdict"], "crash")
+        self.assertIn("rip=0000000000401234", result["primary"]["detail"])
+
     def test_missing_exit_marker_is_incomplete(self):
         result = diagnose.diagnose("Init -> 00000000\nOpenVideoEx profile=19 -> 00000000 handle=0x1\n")
         self.assertEqual(result["verdict"], "incomplete")

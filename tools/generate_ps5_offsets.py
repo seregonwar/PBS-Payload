@@ -83,6 +83,12 @@ def catalog_release_keys():
 
 
 def memory_limit(name: str) -> int | None:
+    # Archives zipped on macOS carry AppleDouble resource forks
+    # (__MACOSX/.../._eboot.bin.prefix.bin) that share the dump's suffix but
+    # hold only Finder metadata. They are never memory images.
+    parts = name.replace("\\", "/").split("/")
+    if "__MACOSX" in parts or parts[-1].startswith("._"):
+        return None
     for suffix, limit in MEMORY_LIMITS.items():
         if name.endswith(suffix):
             return limit
@@ -760,7 +766,22 @@ def read_profile_fields(path: Path) -> dict:
 
     rate, image = group("rate"), group("image")
     span = re.search(r"\.mask_span\s*=\s*0x([0-9a-fA-F]+)u", text)
-    return {
+    # Constructor constants are part of the measured profile: re-rendering a
+    # profile without them would make the runtime fall back to the synthetic
+    # request on a firmware that was validated with the native one.
+    initializers = []
+    for offset, size, payload in re.findall(
+            r"\{\s*\.offset\s*=\s*0x([0-9a-fA-F]+)u,\s*\.size\s*=\s*0x([0-9a-fA-F]+)u,"
+            r"\s*\.bytes\s*=\s*\{([^}]*)\}\s*\}", text):
+        data = bytes(int(value, 16) for value in payload.split(","))
+        if int(size, 16) != len(data):
+            raise ValueError(f"{path.name}: initializer +0x{offset} size mismatch")
+        initializers.append((int(offset, 16), data))
+    initializers = tuple(initializers)
+    count = re.search(r"\.initializer_count\s*=\s*0x([0-9a-fA-F]+)u", text)
+    if (int(count.group(1), 16) if count else 0) != len(initializers):
+        raise ValueError(f"{path.name}: initializer_count does not match the catalogue")
+    fields = {
         "open_video": number(r"\.open_video_rva\s*=\s*0x([0-9a-fA-F]+)u"),
         "ipc_command": number(r"\.ipc_command_instruction_rva\s*=\s*0x([0-9a-fA-F]+)u"),
         "size": number(r"\.request_size\s*=\s*0x([0-9a-fA-F]+)u"),
@@ -779,6 +800,9 @@ def read_profile_fields(path: Path) -> dict:
         "mask_mode": number(r"\.mask_mode_offset\s*=\s*0x([0-9a-fA-F]+)u"),
         "mask_span": int(span.group(1), 16) if span else 0x24,
     }
+    if initializers:
+        fields["initializers"] = initializers
+    return fields
 
 
 def write_registry(directory: Path, known: dict[int, Path]) -> None:
@@ -843,7 +867,11 @@ def infer_profiles(directory: Path, specs: list[str]) -> int:
         if len(matches) != 1:
             raise SystemExit(f"{source_name}: expected one measured profile, found {len(matches)}")
         source = matches[0]
-        text = render_profile(fw, read_profile_fields(source))
+        fields = read_profile_fields(source)
+        # Constructor constants belong to the measured firmware's own
+        # SceRemotePlay image; an inferred profile uses the synthetic request.
+        fields.pop("initializers", None)
+        text = render_profile(fw, fields)
         path = directory / f"{fw_name(fw)}.c"
         if not path.exists() or path.read_text(encoding="utf-8") != text:
             path.write_text(text, encoding="utf-8")

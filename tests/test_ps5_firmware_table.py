@@ -118,13 +118,15 @@ class LedgerTests(unittest.TestCase):
     def test_cli_check_list_and_markdown(self):
         base = [sys.executable, str(TOOLS / "ps5_firmware_table.py")]
         checked = subprocess.run(base + ["--check"], check=True, capture_output=True, text=True)
-        self.assertIn("24 profiles", checked.stdout)
-        self.assertIn("4 refused releases", checked.stdout)
+        self.assertIn("27 profiles", checked.stdout)
+        self.assertIn("3 refused releases", checked.stdout)
 
         listing = subprocess.run(base + ["--list"], check=True, capture_output=True, text=True)
         self.assertIn("0x13000040", listing.stdout)
         self.assertIn("refused (exact-only)", listing.stdout)
         self.assertIn("11.20  0x11200005  exact      1120", listing.stdout)
+        self.assertIn("4.03   0x04030000  exact      403", listing.stdout)
+        self.assertIn("4.50   0x04500005  exact      450", listing.stdout)
         self.assertIn("4.51   0x04510001  exact      451", listing.stdout)
         self.assertIn("13.20  0x13200006  exact      1320", listing.stdout)
 
@@ -134,7 +136,8 @@ class LedgerTests(unittest.TestCase):
         self.assertIn("| 13.42 | `0x13420000` | `1342.c` | `0x2e8`", rendered.stdout)
 
         unknown = subprocess.run(base + ["--unknown"], check=True, capture_output=True, text=True)
-        self.assertIn("11.00 (0x11000000)", unknown.stdout)
+        self.assertIn("9.00 (0x09000000)", unknown.stdout)
+        self.assertNotIn("11.00 (", unknown.stdout)
         self.assertNotIn("13.20 (", unknown.stdout)
         self.assertNotIn("PBS_PS5_EXPERIMENTAL_FW1320", unknown.stdout)
 
@@ -172,8 +175,8 @@ class LedgerTests(unittest.TestCase):
 
     def test_unmeasured_row_cannot_name_a_profile(self):
         data = json.loads(json.dumps(self.table))
-        row = next(item for item in data["firmwares"] if item["release"] == "11.00")
-        row["profile"] = "1160"
+        row = next(item for item in data["firmwares"] if item["release"] == "9.00")
+        row["profile"] = "920"
         errors, _ = self.check(data)
         self.assertTrue(any("must not name a profile" in error for error in errors), errors)
 

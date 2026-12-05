@@ -12,7 +12,7 @@ static uint64_t load_u64(const unsigned char *bytes) {
 
 int main(void) {
   static const uint32_t firmware[] = {
-    0x03200004u, 0x04000042u, 0x04510001u, 0x05000040u,
+    0x03200004u, 0x04000042u, 0x04030000u, 0x04500005u, 0x04510001u, 0x05000040u,
     0x05100023u, 0x05500008u, 0x06020004u, 0x07200005u,
     0x08400005u, 0x09200005u, 0x09400008u, 0x09600004u,
     0x10010000u, 0x10600006u, 0x11200005u, 0x11400005u,
@@ -62,6 +62,8 @@ int main(void) {
     assert(!memcmp(request + 0x1c, &fps, sizeof fps));
     assert(!memcmp(request + 0x28, &feature, sizeof feature));
   }
-  puts("PS5 native request initializers and dynamic override order verified for all 24 exact profiles");
+  /* 11.00 is exact but has no constructor initializers: it opens through the
+   * synthetic request, so it is deliberately absent from this list. */
+  puts("PS5 native request initializers and dynamic override order verified for the 24 exact profiles with a catalogue");
   return 0;
 }

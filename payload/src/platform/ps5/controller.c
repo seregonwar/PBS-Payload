@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Native virtual-pad exports replace the legacy prototype's fixed ioctls,
- * profile tables and demo input loop. No target-process injection or offsets. */
+/* Virtual controller backend: native libScePad virtual-device exports,
+ * resolved in this process. No target-process injection, no firmware offsets
+ * and no fixed ioctls; enabled only where the video selector has a profile. */
 #include "platform/ps5/controller.h"
 #if PBS_PS5_CONTROLLER
 #include "common/input/controller.h"
 #include "platform/ps5/offset/profile.h"
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -25,13 +27,51 @@ static native_pad pad;
 #ifndef PBS_CONTROLLER_LOG
 #define PBS_CONTROLLER_LOG "/data/pbs/controller.log"
 #endif
+/* Every line is fsynced before the step it announces runs: a registration
+ * that takes the whole console down must still leave its last line. */
 static void log_result(const char *operation, int rc) {
   FILE *f = fopen(PBS_CONTROLLER_LOG, "a");
   if (f) {
     fprintf(f, "fw=0x%08x %s rc=0x%08x device=0x%08x owned=%d\n", kernel_get_fw_version(),
             operation, (unsigned)rc, pad.device, pad.owned);
+    fflush(f);
+    (void)fsync(fileno(f));
     fclose(f);
   }
+}
+/* The marker's directory must be synced too, or a crash can lose the file
+ * itself even though its contents were written. */
+static void sync_marker_directory(void) {
+  char directory[256];
+  snprintf(directory, sizeof directory, "%s", PBS_CONTROLLER_PENDING);
+  char *slash = strrchr(directory, '/');
+  if (!slash || slash == directory) return;
+  *slash = 0;
+  int fd = open(directory, O_RDONLY);
+  if (fd >= 0) {
+    (void)fsync(fd);
+    close(fd);
+  }
+}
+static void registration_marker(int pending) {
+  if (!pending) {
+    if (!unlink(PBS_CONTROLLER_PENDING)) sync_marker_directory();
+    return;
+  }
+  int fd = open(PBS_CONTROLLER_PENDING, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (fd < 0) return;
+  char line[96];
+  int n = snprintf(line, sizeof line, "registering fw=0x%08x pid=%d\n",
+                   kernel_get_fw_version(), (int)getpid());
+  if (n > 0 && write(fd, line, (size_t)n) == n) (void)fsync(fd);
+  close(fd);
+  sync_marker_directory();
+}
+int pbs_ps5_controller_registration_crashed(void) {
+  return access(PBS_CONTROLLER_PENDING, F_OK) == 0;
+}
+void pbs_ps5_controller_clear_crash(void) {
+  registration_marker(0);
 }
 static int prepare(void) {
   if (pad.ready) {
@@ -51,6 +91,11 @@ static int prepare(void) {
     }
     module = (uint32_t)rc;
   }
+  /* Breadcrumbs: a FW12.00 report (issue #9) loses the payload between the
+   * load and the first scePadInit line. log_result() fsyncs each step before
+   * it runs, so the last line plus the session report's Crash block (or, for
+   * a console crash, the breaker marker) locate it. */
+  log_result("Resolve virtual-pad exports module", (int)module);
   pad.init = (void *)kernel_dynlib_dlsym(getpid(), module, "scePadInit");
   pad.privilege = (void *)kernel_dynlib_dlsym(getpid(), module, "scePadSetProcessPrivilege");
   pad.add = (void *)kernel_dynlib_dlsym(getpid(), module, "scePadVirtualDeviceAddDevice");
@@ -61,6 +106,7 @@ static int prepare(void) {
     log_result("Required virtual-pad exports unavailable", -1);
     return -1;
   }
+  log_result("Calling scePadInit", 0);
   int rc = pad.init();
   log_result("scePadInit", rc);
   if (rc) {
@@ -69,15 +115,54 @@ static int prepare(void) {
   pad.ready = 1;
   return 0;
 }
+/* libScePad initialization contends with the capture session. Run from the
+ * viewer's connect, scePadInit executed while this payload held SceRemotePlay's
+ * capture resources and took the payload down (FW 10.40: the last fsynced
+ * breadcrumb was "Calling scePadInit", the capture had been streaming). Load
+ * and initialize the library once at startup, before the payload attaches to
+ * SceRemotePlay; a failure here disables the controller for this run instead
+ * of retrying the initialization later, while the capture is active. */
+int pbs_ps5_controller_prepare(void) {
+  if (pad.ready) {
+    return 0;
+  }
+  if (pad.uncertain || pad.unhealthy) {
+    return -1;
+  }
+  registration_marker(1);
+  int rc = prepare();
+  registration_marker(0);
+  if (rc) {
+    pad.unhealthy = 1;
+  }
+  return rc;
+}
+static int connect_steps(void);
 static int connect_pad(void *unused) {
   (void)unused;
   if (pad.uncertain || pad.unhealthy) {
     return -1;
   }
-  int rc = prepare();
-  if (rc) {
-    return rc;
+  /* A device already registered by this payload is reused: no libScePad
+   * call that could crash, so no marker. */
+  if (pad.owned) {
+    return 0;
   }
+  registration_marker(1);
+  int rc = connect_steps();
+  /* Returning at all, success or failure, means registration did not take
+   * the payload or the console down. */
+  registration_marker(0);
+  return rc;
+}
+static int connect_steps(void) {
+  /* Never initialize libScePad here: connect runs while the capture holds
+   * SceRemotePlay's resources (see pbs_ps5_controller_prepare). */
+  if (!pad.ready) {
+    log_result("libScePad not initialized at startup; no init during capture", -1);
+    return -1;
+  }
+  int rc;
   if (!pad.privileged) {
     rc = pad.privilege(1);
     log_result("SetProcessPrivilege(1)", rc);

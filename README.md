@@ -13,7 +13,8 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-informational?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-PS5%20%7C%20PS4-blueviolet?style=flat-square)](#-supported-firmware)
 [![Version](https://img.shields.io/badge/version-0.4.0-blue?style=flat-square)](VERSION)
-[![Firmware](https://img.shields.io/badge/PS5%20profiles-21%20measured-brightgreen?style=flat-square)](docs/PS5_FIRMWARE_OFFSETS.txt)
+[![Firmware](https://img.shields.io/badge/PS5%20profiles-27%20measured-brightgreen?style=flat-square)](docs/PS5_FIRMWARE_OFFSETS.txt)
+[![Downloads](https://img.shields.io/github/downloads/seregonwar/PBS-Payload/total?style=flat-square&color=brightgreen)](https://github.com/seregonwar/PBS-Payload/releases)
 
 <br/>
 
@@ -101,11 +102,11 @@ Design rules
 |---|---|
 | **Capture** | Hardware H.264 encoder via Avcap2; 720p / 1080p / 1440p / 2160p profiles, 60 fps mode |
 | **Profiles** | Switching at runtime through `/capture/profile`; PS5 auto-selects 1080p for an observed 1080p output mode |
-| **Audio** | Stereo 48 kHz float32 PCM (`/audio`) |
-| **Transport** | HTTP MJPEG (`/frames`), RTP packetization for external players, capture restart and discontinuity handling |
+| **Audio** | Stereo 48 kHz float32 PCM (`/audio`, or `/audio.wav` for standard players) |
+| **Transport** | H.264 over HTTP (`/frames` for the viewer, plain Annex B `/video.h264` for go2rtc, VLC, ffmpeg and OBS), RTP packetization, capture restart and discontinuity handling |
 | **Viewer** | Built-in browser UI: live stats, resolution switching, forced keyframe, recording, download |
 | **Recording** | Writes an H.264 file on the console, served back from `/recordings/` |
-| **Firmware** | 24 measured PS5 profiles plus audited family ranges; PS4 runtime layout discovery |
+| **Firmware** | 27 measured PS5 profiles plus audited family ranges; PS4 runtime layout discovery |
 | **Diagnostics** | Offset, dependency and module dump payloads that produce the next firmware profile |
 | **Reliability** | Port fallback (ten candidates), RTP backlog resync with keyframe request, periodic keyframe refresh |
 
@@ -125,6 +126,8 @@ Each row was disassembled from a dump of that firmware: the request geometry fro
 | --- | --- | --- | --- |
 | 3.20 | `0x03200004` | `0x218` | `0xe8` |
 | 4.00 | `0x04000042` | `0x230` | `0x100` |
+| 4.03 | `0x04030000` | `0x230` | `0x100` |
+| 4.50 | `0x04500005` | `0x230` | `0x100` |
 | 4.51 | `0x04510001` | `0x230` | `0x100` |
 | 5.00 | `0x05000040` | `0x298` | `0x168` |
 | 5.10 | `0x05100023` | `0x298` | `0x168` |
@@ -137,6 +140,7 @@ Each row was disassembled from a dump of that firmware: the request geometry fro
 | 9.60 | `0x09600004` | `0x2b0` | `0x168` |
 | 10.01 | `0x10010000` | `0x2b8` | `0x188` |
 | 10.60 | `0x10600006` | `0x2b8` | `0x188` |
+| 11.00 | `0x11000043` | `0x2e0` | `0x1a0` |
 | 11.20 | `0x11200005` | `0x2e0` | `0x1a0` |
 | 11.40 | `0x11400005` | `0x2e0` | `0x1a0` |
 | 11.60 | `0x11600005` | `0x2e0` | `0x1a0` |
@@ -148,7 +152,7 @@ Each row was disassembled from a dump of that firmware: the request geometry fro
 | 13.42 | `0x13420000` | `0x2e8` | `0x1a8` |
 | 13.60 | `0x13600007` | `0x2e8` | `0x1a8` |
 
-Ten of them are **exact-only** (3.20, 4.00, 4.51, 5.00, 5.10, 5.50, 9.60, 11.20, 13.00, 13.20): another
+Eleven of them are **exact-only** (3.20, 4.00, 4.51, 5.00, 5.10, 5.50, 9.60, 11.00, 11.20, 13.00, 13.20): another
 build revision of the same release is refused instead of being served with a
 geometry it was never measured on.
 
@@ -174,13 +178,12 @@ release.
 | Release | Why it is refused | What it needs |
 | --- | --- | --- |
 | 9.00 | lies outside the 9.20–9.40 family | dump of `libSceAvcap2` + `SceRemotePlay` |
-| 11.00 | sits between the 10.01–10.60 geometry (`0x2b8`) and the measured 11.20 build (`0x2e0`) | dump |
 | 14.00 | beyond the last audited family (13.40–13.60) | dump |
 | 14.10 | beyond the last audited family (13.40–13.60) | dump |
 
 If your console reports one of these, the payload refuses to patch rather than
 risk a wrong request size. Run the dump build and open an issue with the
-archive — that is exactly how 3.20, 4.00, 4.51, 5.10, 11.20, 13.00, 13.20, 13.42 and
+archive — that is exactly how 3.20, 4.00, 4.03, 4.50, 4.51, 5.10, 11.00, 11.20, 13.00, 13.20, 13.42 and
 the other profiles were added.
 
 ### PS4
@@ -190,7 +193,7 @@ the other profiles were added.
 | 14.00 | validated on hardware (fw `0x14008001`): kernel layout discovered at runtime (acmgr `+0x3b3830`, gates `+0x3673f5`/`+0x3678e1`), gates armed, ptrace identity adopted, Avcap Init/Open/Start all `0x0`, 720p worker backend streaming over HTTP |
 | 11.00 | validated on hardware: 720p worker backend, ~59.9 fps over 180 s sessions, video read through exported `sceVshAvcapReadVideo` |
 | 9.00 | kernel layout (acmgr + both gates) discovered at runtime; Avcap exports measured; capture internals not validated |
-| 6.72 | offset report and diagnostics only |
+| 6.72 | validated on hardware (fw `0x06720001`): runtime layout (acmgr `+0x233bd0`, gates `+0x10f879`/`+0x10fd22`), 720p60 worker backend, mmap placement, HTTP streaming |
 
 PS4 kernel offsets do not transfer between releases, so a build without a
 matching layout is refused before any patch is applied. PS4 audio is disabled.
@@ -200,8 +203,8 @@ Deeper detail: [`docs/PS4_FIRMWARE_OFFSETS.txt`](docs/PS4_FIRMWARE_OFFSETS.txt),
 ## Usage
 
 Load `pbs.elf` with your payload loader. With no arguments the stream starts on
-port 9999 at 2560×1440 on modern profiles. The measured 3.20, 4.00, 4.51 and
-5.10 builds start at 1920×1080 and offer 720p, 1080p and 2160p: their native
+port 7520 at 2560×1440 on modern profiles. The measured 3.20, 4.00, 4.03, 4.50, 4.51,
+5.00, 5.10 and 5.50 builds start at 1920×1080 and offer 720p, 1080p and 2160p: their native
 resolution table has no 1440p entry.
 
 ```
@@ -209,7 +212,8 @@ pbs.elf avserve [720p|1080p|1440p|2160p] [bitrate=N] [minqp=N] [norate]
                 [offsetdump] [dependencydump] [moduledump] [noaudio] [nocontroller] [port]
 ```
 
-Open `http://<console-ip>:9999/` in a browser on the same network. Audio starts
+Open `http://<console-ip>:7520/` in a browser on the same network (before
+v0.4.0-beta.7 the default was 9999; pass `9999` as the last argument to keep it). Audio starts
 after a user gesture (browser autoplay policy). If the port is already taken by
 another process, the payload binds the next free port in a ten-port window and
 says which one in the console notification.
@@ -251,8 +255,10 @@ initial profile. Offline regression runs on the host with
 | `/` | GET | Embedded viewer |
 | `/config.json` | GET | Active profile, advertised resolutions, decoder headers |
 | `/status.json` | GET | Width, height, fps, bitrate, recording state |
-| `/frames` | GET | MJPEG stream |
-| `/audio` | GET | Raw PCM (stereo, 48 kHz, float32) |
+| `/frames` | GET | H.264 access units, each prefixed by `[u32 length][u32 pts]` (big endian), for the viewer |
+| `/video.h264` | GET | Plain H.264 Annex B, SPS/PPS before every IDR (`video/h264`) |
+| `/audio` | GET | Float32 PCM blocks (stereo, 48 kHz), each prefixed by `[u32 length][u32 pts]` |
+| `/audio.wav` | GET | The same PCM as a streaming WAV (`audio/wav`); 404 when audio is off |
 | `/capture/profile` | POST | Queue a resolution change (`?height=1080`) |
 | `/capture/restart` | POST | Restart the capture pipeline |
 | `/video/keyframe` | POST | Force an IDR for the current viewer |
@@ -260,6 +266,20 @@ initial profile. Offline regression runs on the host with
 | `/recordings`, `/recordings/<name>` | GET | List and download recordings |
 | `/stop` | POST | Release the capture resources |
 | `/banner.png` | GET | Owner banner, present only in a build made with `PBS_WEB_LOGO=1` |
+
+The media endpoints (`/frames`, `/video.h264`, `/audio`, `/audio.wav`, RTP) share a
+limit of 8 clients, start at a keyframe and close when the encoder restarts, so a
+client reconnects to the new stream. `/video.h264` and `/audio.wav` need no bridge
+script; for example, in go2rtc:
+
+```yaml
+streams:
+  ps5:
+    - http://<console-ip>:7520/video.h264
+    - ffmpeg:http://<console-ip>:7520/audio.wav#audio=opus#audio=aac
+```
+
+The same URLs open in VLC, ffplay, OBS (Media Source), Home Assistant and Frigate.
 
 These endpoints are unauthenticated local-network services. Use a trusted LAN and
 never expose the console to the Internet.
@@ -289,7 +309,7 @@ stops. Basic buttons, sticks and triggers are implemented; touch coordinates,
 motion and feedback are not. This feature is PS5 only.
 
 The backend resolves native `libScePad` exports locally and uses the existing
-firmware selector. Offline tests cover all 24 measured profile IDs, framing,
+firmware selector. Offline tests cover the measured profile IDs, framing,
 session ownership, browser focus loss and cleanup failures. Hardware validation
 on each firmware remains pending. API availability is checked when connecting;
 failure stops the operation. The diagnostic log is `/data/pbs/controller.log`.
@@ -304,15 +324,37 @@ Keep sending state at least every 100 ms while connected. Deletion happens only
 at payload shutdown; if it fails, `cleanup_required` and `last_rc` report it in
 status and the log.
 
+## Files on the console (PS5)
+
+Everything lives in `/data/pbs` and stays bounded across launches, so the folder
+never needs to be cleared by hand:
+
+| File | Content |
+| --- | --- |
+| `inject.txt` | This session's report. A fixed header (payload version, date, firmware, selected capture profile, launch arguments, how the previous session ended), one timeline section per capture attempt, and a `Summary` with the termination reason, the first problem and a hint. A fatal signal adds a `Crash` block with the faulting `rip` and its offset from `main`. |
+| `inject.1.txt` … `inject.4.txt` | The four previous sessions, newest first. When the header says the previous session crashed or did not finish, attach `inject.1.txt` too. |
+| `problems.txt` | Compact index of this session's problems: one `PROBLEM` line per failure with stage, SCE code and decoded name, then a `SUMMARY`. Read it first. |
+| `session.state` | One line (`running`, `clean` or `crashed`) read at the next launch. |
+| `controller.log` | Virtual controller steps; rotated to `controller.1.log` past 256 KiB. |
+
+Only one PBS runs per console: injecting it again while it streams shows a
+notification and leaves the running instance untouched. The guard is a
+loopback socket that the kernel releases on exit, crashes included, so no stale
+lock is ever left behind.
+
+When opening an issue, attach `inject.txt` and `problems.txt`.
+
 ## Known limits
 
 - **Hardware validation is uneven by design.** PS4 11.00 at 720p is validated on
   real hardware (180 s sessions, ~59.9 fps, decoded recording). PS5 profiles are
   verified by offline disassembly and bounds checks; the console smoke test is
-  the last step per release and some profiles have not had it yet.
+  the last step per release and some profiles have not had it yet. Community
+  reports confirm streaming on PS5 11.00 (1080p, issue #20), 12.00 (issue #9),
+  13.20 (1440p and 2160p with audio, issue #16) and 13.60 (issue #15).
 - **No native 4K, 120 fps or zero-latency claims.** 2160p is a selectable capture
   profile, not a promise about the encoder or the link.
-- **PS4 audio is disabled.** PS4 capture is validated on 11.00 and 14.00 at 720p;
+- **PS4 audio is disabled.** PS4 capture is validated on 6.72, 11.00 and 14.00 at 720p;
   other PS4 firmwares remain unverified.
 - **Firmware outside the tables above is refused**, on purpose.
 - The desktop/mobile application is a separate project and is not part of this

@@ -3,6 +3,8 @@
 
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_320;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_400;
+extern const pbs_ps5_offset_profile pbs_ps5_offsets_403;
+extern const pbs_ps5_offset_profile pbs_ps5_offsets_450;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_451;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_500;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_510;
@@ -15,6 +17,7 @@ extern const pbs_ps5_offset_profile pbs_ps5_offsets_940;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_960;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_1001;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_1060;
+extern const pbs_ps5_offset_profile pbs_ps5_offsets_1100;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_1120;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_1140;
 extern const pbs_ps5_offset_profile pbs_ps5_offsets_1160;
@@ -30,6 +33,8 @@ const pbs_ps5_offset_profile *pbs_ps5_find_offsets(uint32_t firmware) {
   switch (firmware) {
     case 0x03200004u: return &pbs_ps5_offsets_320;
     case 0x04000042u: return &pbs_ps5_offsets_400;
+    case 0x04030000u: return &pbs_ps5_offsets_403;
+    case 0x04500005u: return &pbs_ps5_offsets_450;
     case 0x04510001u: return &pbs_ps5_offsets_451;
     case 0x05000040u: return &pbs_ps5_offsets_500;
     case 0x05100023u: return &pbs_ps5_offsets_510;
@@ -42,6 +47,7 @@ const pbs_ps5_offset_profile *pbs_ps5_find_offsets(uint32_t firmware) {
     case 0x09600004u: return &pbs_ps5_offsets_960;
     case 0x10010000u: return &pbs_ps5_offsets_1001;
     case 0x10600006u: return &pbs_ps5_offsets_1060;
+    case 0x11000043u: return &pbs_ps5_offsets_1100;
     case 0x11200005u: return &pbs_ps5_offsets_1120;
     case 0x11400005u: return &pbs_ps5_offsets_1140;
     case 0x11600005u: return &pbs_ps5_offsets_1160;

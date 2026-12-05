@@ -236,11 +236,16 @@ elif [[ $kind == stream || ( $kind == smoke && $platform == ps4 ) ]]; then
       "$root/src/platform/ps4/worker/client.c" "$root/src/platform/ps4/worker/remote.c"
       "$root/src/common/process/inject.c"
       "$root/src/common/http/server.c" "$root/src/common/input/controller.c"
+      "$root/src/common/diagnostics/problem_log.c" "$root/src/platform/ps5/session_report.c"
       "$root/src/common/config/config.c" "$root/src/common/log/log.c")
     for offset_source in "$root"/src/platform/ps5/offset/*.c; do
       sources+=("$offset_source")
     done
     defines=("-DPBS_PS5_CONTROLLER=$ps5_controller")
+    # The session report names the payload version; VERSION is major.minor.patch.
+    IFS=. read -r version_major version_minor version_patch <<< "$(tr -d '[:space:]' < "$root/../VERSION")"
+    defines+=("-DPBS_VERSION_MAJOR=${version_major:-0}" "-DPBS_VERSION_MINOR=${version_minor:-0}"
+              "-DPBS_VERSION_PATCH=${version_patch:-0}")
     if [[ $ps5_controller == 1 ]]; then
       sources+=("$root/src/platform/ps5/controller.c")
     fi

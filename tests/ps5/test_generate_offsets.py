@@ -67,6 +67,9 @@ class GenerateOffsetsTests(unittest.TestCase):
             "dumps/ps5-06020004-test/libSceAvcap2.sprx.prefix.bin": b"AVCAP",
             "dumps/ps5-06020004-test/eboot.bin.prefix.bin": b"EBOOT",
             "dumps/ps5-06020004-test/libSceAvcap2.sprx": b"DISK_SELF",
+            # macOS AppleDouble forks (the 4.03 archive has them): ignored.
+            "__MACOSX/dumps/ps5-06020004-test/._eboot.bin.prefix.bin": b"FORK",
+            "dumps/ps5-06020004-test/._libSceAvcap2.sprx.prefix.bin": b"FORK",
         }
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -253,8 +256,12 @@ class GenerateOffsetsTests(unittest.TestCase):
         expected = offsets.read_profile_fields(PROFILES / "510.c")
         native = offsets.constructor_layout(bytes(image), 0x298)
         self.assertEqual(native.pop("constructor"), start)
+        # This synthetic image only carries the header and descriptor stores,
+        # so its recovered constants cannot equal the real 5.10 catalogue.
+        self.assertTrue(native.pop("initializers"))
         self.assertEqual(native, {k:v for k,v in expected.items()
-                         if k not in ("open_video", "ipc_command", "size", "kind", "constructor")})
+                         if k not in ("open_video", "ipc_command", "size", "kind",
+                                      "constructor", "initializers")})
         # A 6.02-sized image group cannot be smuggled into a 5.10 header.
         struct.pack_into("<QQ", image, 0x920, 0xf8, 0x40)
         with self.assertRaises(ValueError):
@@ -325,6 +332,12 @@ class GenerateOffsetsTests(unittest.TestCase):
             0x04000042: (0x340, 0x3ac5, 0x230, 0x100, 0x1b7f13,
                          0x90, 0x68, 0x20, 0x148, 0xe8, 0x40,
                          0x168, 0x16c, 0x190, 0x218, 0x21c),
+            0x04030000: (0x340, 0x3ac5, 0x230, 0x100, 0x1b7f13,
+                         0x90, 0x68, 0x20, 0x148, 0xe8, 0x40,
+                         0x168, 0x16c, 0x190, 0x218, 0x21c),
+            0x04500005: (0x340, 0x3ac5, 0x230, 0x100, 0x1b7f13,
+                         0x90, 0x68, 0x20, 0x148, 0xe8, 0x40,
+                         0x168, 0x16c, 0x190, 0x218, 0x21c),
             0x05100023: (0x350, 0x3d35, 0x298, 0x168, 0x472ad,
                          0x90, 0xd0, 0x20, 0x1b0, 0xe8, 0x40,
                          0x1d0, 0x1d4, 0x1f8, 0x280, 0x284),
@@ -348,6 +361,8 @@ class GenerateOffsetsTests(unittest.TestCase):
             archive_name = {
                 0x03200004: "fw3.20.zip",
                 0x04000042: "fw4.00.7z",
+                0x04030000: "fw4.03.zip",
+                0x04500005: "fw4.50.rar",
                 0x05100023: "fw5.10.zip",
                 0x06020004: "fw6.02.zip",
                 0x07200005: "fw7.20.zip",
@@ -379,7 +394,7 @@ class GenerateOffsetsTests(unittest.TestCase):
                       n["image_paste"], n["video_mode"], n["mask_mode"])
             self.assertEqual(actual, values[4:])
             self.assertEqual(n.get("mask_span", 0x24),
-                             0x14 if fw in (0x03200004, 0x04000042, 0x05100023) else 0x24)
+                             0x14 if fw in (0x03200004, 0x04000042, 0x04030000, 0x04500005, 0x05100023) else 0x24)
 
 
 if __name__ == "__main__":

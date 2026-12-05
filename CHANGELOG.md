@@ -3,7 +3,108 @@
 Notable changes to PBS Payload. `VERSION` at the repository root holds the
 numeric version; a release tag may add a suffix (`v0.2.0-beta.1`).
 
-## Unreleased
+## v0.4.0-beta.11 — 2026-11-29
+
+Beta, pre-release. The PS5 virtual controller initializes libScePad at startup,
+before the capture, so connecting a pad mid-stream no longer crashes the payload.
+
+### PS5 controller
+
+- libScePad is now loaded and initialized once at startup, before the payload
+  attaches to SceRemotePlay, instead of when a viewer connects the pad. Run from
+  the viewer's connect, `scePadInit` contended with the active capture session
+  and took the payload down: a FW 10.40 report streamed at 1440p until the pad
+  was connected, and the last fsynced `controller.log` line was
+  `Calling scePadInit`. The startup initialization is covered by the
+  registration breaker; if it fails the controller is unavailable for that run
+  and a later connect never retries the initialization while the capture is
+  active. `inject.txt` now logs `Controller library init before capture`.
+
+## v0.4.0-beta.10 — 2026-11-29
+
+Beta, pre-release. Legacy FW 4.03/4.50 OpenVideo now takes the synthetic
+request path, and automatic 1440p downgrades on any output carrying the `0x40`
+reject-1440p bit.
+
+### PS5 capture
+
+- FW 4.03 (`0x04030000`, issue #42) and FW 4.50 (`0x04500005`, issue #41)
+  OpenVideo `0x81950001`: their exact-profile constructor request is rejected by
+  the Avcap2 service, exactly as on FW 9.40 and 5.50 (issue #12). A 4.03 report
+  shows PBS's constructor request is byte-identical to the native one in memory
+  (diff=0) yet rejected, so it is the request *shape* the service refuses, not a
+  missing field. These firmwares now take the synthetic beta.3-style request
+  path that opens on 9.40/5.50, selected by a new `pbs_ps5_prefer_synthetic_request`.
+- Opportunistic native-descriptor reuse on legacy firmware: when the memory scan
+  finds a live native request for the same geometry whose kind is 1 and whose
+  four descriptor slots (request+kind+0x18/0x20/0x38/0x40) are non-null, PBS
+  copies that mode group instead of clearing it to kind=0, so OpenVideo sees the
+  live in-process descriptors; otherwise it keeps the kind=0 request. The
+  request log reports `reuse-native-descriptors` or `reuse-disabled`.
+- Automatic 1440p now downgrades to 1080p on any output whose video-out mode
+  carries the `0x40` bit, not only two hardcoded firmware/mode pairs. A FW11.60
+  tester console reported `0x144` (4K bit set, so the previous rule kept 1440p)
+  and OpenVideo rejected it with `0x81950008`. The `0x40` bit separates every
+  known-rejecting mode (`0x44`, `0x140`, `0x144` on FW11.60/12.40/12.70) from
+  the 4K modes that accept 1440p (`0x138`, `0x13c`). Automatic startup only;
+  explicit 1440p/4K requests are unaffected.
+
+## v0.4.0-beta.9 — 2026-11-29
+
+Beta, pre-release. Exact profiles for PS5 4.03 and 4.50, and automatic 1080p
+for every non-4K output, including modes games switch to (such as `0x44`).
+
+### PS5 capture
+
+- Any video-out mode without the 4K bit (0x100) now starts at 1080p. A
+  FW11.60 console reported 0x44 while a game was running (0x14 from the home
+  screen), was asked for 1440p, got 0x81950008 and quit. The low bits follow
+  the game's output state, so only the 4K bit decides now.
+- FW 4.50 (`0x04500005`) has an exact profile (issue #37). Two independent
+  dumps render the same profile, byte for byte the 4.51 one apart from the
+  firmware ID. The SceAvCapture resolution table was read from the 4.50 dump
+  itself (480 to 1920, then 3840: no 1440p entry), so 4.50 offers 720p, 1080p
+  and 2160p, starts at 1080p in automatic mode, and an explicit 1440p request
+  answers 422 without touching the capture.
+- FW 4.03 (`0x04030000`) has an exact profile too, generated from its own
+  dump: same layout as 4.50/4.51, and the same measured resolution table
+  (720p, 1080p and 2160p; no 1440p).
+
+## v0.4.0-beta.8 — 2026-11-29
+
+Beta, pre-release. Standard `/video.h264` and `/audio.wav` endpoints, the
+automatic 1080p fix for 13.60 displays that report mode `0`, and logs that
+survive a console crash.
+
+### Streaming
+
+- Add `/video.h264` (plain Annex B, SPS/PPS before every IDR) and `/audio.wav`
+  (float PCM after a streaming WAV header), so go2rtc, Home Assistant, Frigate,
+  VLC, ffmpeg and OBS read PBS directly without a bridge script (issue #31).
+  Both reuse the live ring, count against the 8 media clients and close on an
+  encoder restart. The README no longer calls `/frames` MJPEG: it is H.264.
+
+### PS5 capture
+
+- Treat a video-out mode read as `0` like the other 1080p-class outputs
+  (issue #30): FW 13.60 consoles on 1080p monitors and capture cards report
+  `0`, and beta.7 kept the automatic 1440p request there, which failed with
+  `0x81950008`. A failed query still never reaches this check, and every 4K
+  output on file reports the `0x100` bit.
+
+### Reliability and diagnostics
+
+- fsync the new `/data/pbs` folder, the session report, `problems.txt`,
+  `session.state` and `controller.log`, so a console crash no longer erases
+  the folder and the evidence (#29).
+- Controller registration breaker: if a run dies while registering the
+  virtual pad, the next launches keep the controller off until the payload is
+  started with `controller` (#29).
+
+## v0.4.0-beta.7 — 2026-11-28
+
+Beta, pre-release. FW 11.00 support, a firmware-independent automatic 1080p
+choice, one payload instance per console and a structured session report.
 
 ### PS5 capture
 
@@ -13,6 +114,56 @@ numeric version; a release tag may add a suffix (`v0.2.0-beta.1`).
   constructor-built request with `0x81950001` on every attempt — the same
   signature FW 9.40 showed before the beta.3 synthetic request was adopted.
   The runtime log now says `synthetic-constructor-fallback` for both firmwares.
+- Add the exact FW 11.00 profile (`0x11000043`, issue #20): request `0x2e0`,
+  kind `0x1a0`, constructor `0x57418`. The dump yielded no constructor
+  initializers, so 11.00 opens through the synthetic request path. Other 11.00
+  builds stay refused.
+- Choose 1080p for the automatic profile from the video-out mode the admitted
+  session reads right before `OpenVideo`, on every firmware. The preflight query
+  fails on 13.20 and 13.60 ("Preflight videoOutMode unavailable"), so the
+  previous 13.60 fix started every 13.60 console at 1080p, 4K TVs included.
+  Now a 1080p-class output (`0x10`, `0x14`: issues #15, #20) releases the
+  admission before any `OpenVideo` and retries once at 1080p, while 4K outputs
+  (`0x138`, `0x13c`) keep 1440p. The 12.40/12.70 pairs and the conservative
+  10.01/13.42 startup are unchanged. A test replays every hardware report on
+  file against this decision.
+- An exact profile without constructor initializers now uses the synthetic
+  request instead of being refused at runtime; a malformed catalogue is still
+  refused.
+- Live streaming no longer needs `/data/pbs/h264.stream` to be writable: that
+  diagnostic file is only opened for timed captures.
+
+### Reliability and diagnostics
+
+- Move the default dashboard/stream port from 9999 to **7520** (PS4 and PS5).
+  9999 is IANA-assigned and its ten-port scan window reached 10008, inside
+  FreeBSD's ephemeral range (10000+). 7520-7529 is unassigned, has no
+  well-known default user and avoids the PS5 homebrew ports (9020/9021/9027,
+  9081, 9090, 12800, 1337, 2121). Pass `9999` as the last argument to keep the
+  old address. The PS5 single-instance guard moves from 39999, which an
+  outgoing connection could hold, to loopback 7530.
+- Refuse a second PBS instance. A second injection used to move to the next
+  HTTP port, attach to SceRemotePlay again, borrow the first instance's
+  resource callback and send `ChangeState(STOP)` for its feature on cleanup.
+- `inject.txt` is now a per-session report modelled on macOS crash reports:
+  header, timeline sections per capture attempt, summary with the first
+  problem and a hint, and a `Crash` block on fatal signals. The previous four
+  sessions are kept as `inject.1.txt`…`inject.4.txt`; nothing grows across
+  launches any more (one report had passed 225k lines).
+- New `problems.txt` index and `session.state` marker for PS5; the next launch
+  reports whether the previous session crashed or never finished.
+- Decode PS5 codes `0x81950001`, `0x81950008`, `0x80c78000` and `0x819b0007`
+  in reports and in `tools/diagnose_ps4_log.py`.
+- Name an unwritable `/data/pbs` (a file in its place, storage full) in a
+  notification instead of exiting silently.
+- Controller: breadcrumb lines before the export lookup and `scePadInit`, so the
+  FW 12.00 controller crash from issue #9 can be located.
+
+### Tooling
+
+- `tools/generate_ps5_offsets.py` keeps constructor initializers when it
+  re-reads a profile, and validates their sizes and count; `--infer` drops them
+  on purpose. The two generator tests that failed on master pass again.
 
 ## v0.4.0-beta.2 — 2026-11-07
 
@@ -173,7 +324,9 @@ than served with a geometry it was never measured on.
   padding; missing or ambiguous layouts are refused before any patch is applied.
 - Diagnostics: admission probe, latch bypass, budget unlock, VENC journal,
   daemon dump, capture snapshot and privacy mask.
-- 6.72 diagnostic support.
+- 6.72 hardware support: runtime layout discovery, 720p60 worker backend and
+  mmap placement validated at 720p; the older MiraLoader NOP signature is
+  accepted explicitly, and the same ELF serves both generic and 6.72 layouts.
 - Per-firmware offset table (`tools/data/ps4_firmware_offsets.json`) where an
   unmeasured field stays unmeasured, so a zero can never pass for an offset.
 
@@ -207,10 +360,11 @@ than served with a geometry it was never measured on.
 
 ### Known limits
 
-- PS4 hardware capture is validated on 11.00 (180 s sessions, ~59.9 fps, decoded
-  recording) and on 14.00 (fw `0x14008001`, 720p, runtime-discovered layout,
-  Avcap Init/Open/Start `0x0`, HTTP streaming), both at 720p. Other PS4 firmwares
-  remain unverified and PS4 audio is disabled.
+- PS4 hardware capture is validated on 6.72 (fw `0x06720001`, 720p60 worker
+  backend, mmap placement), 11.00 (180 s sessions, ~59.9 fps, decoded recording)
+  and 14.00 (fw `0x14008001`, 720p, runtime-discovered layout, Avcap
+  Init/Open/Start `0x0`, HTTP streaming), all at 720p. Other PS4 firmwares remain
+  unverified and PS4 audio is disabled.
 - PS5 profiles are verified by offline disassembly and bounds checks; a console
   smoke test is still the last step for each release. 4.00 was promoted from
   experimental to measured on 2026-10-29 after its dump was re-checked

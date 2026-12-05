@@ -16,7 +16,7 @@ int main(void) {
   assert(fw400->remoteplay.width_offset==0x168u && fw400->remoteplay.height_offset==0x16cu);
   /* Exact entries must win even when another profile describes the family. */
   static const uint32_t exact[][2] = {
-    {0x04000042,0x230}, {0x04510001,0x230}, {0x05100023,0x298}, {0x12400009,0x2e0},
+    {0x04000042,0x230}, {0x04030000,0x230}, {0x04500005,0x230}, {0x04510001,0x230}, {0x05100023,0x298}, {0x12400009,0x2e0},
     {0x05000040,0x298}, {0x05500008,0x298}, {0x09600004,0x2b0},
     {0x03200004,0x218}, {0x06020004,0x2a8}, {0x07200005,0x2a8},
     {0x08400005,0x2a8}, {0x09200005,0x2b0}, {0x09400008,0x2b0},
@@ -69,6 +69,11 @@ int main(void) {
   check(0x11200005,0x11200005,0x2e0);
   check(0x11200000,0,0);
   check(0x11200001,0,0);
+  /* 11.00 is exact-only: build 0x11000043 was measured (issue #20); other
+   * 11.00 builds sit outside every family and stay refused. */
+  check(0x11000043,0x11000043,0x2e0);
+  check(0x11000042,0,0);
+  check(0x11000044,0,0);
   /* Numerically inside a family but absent from the supplied release list. */
   check(0x09300009,0,0);
   check(0x11500001,0,0);
@@ -88,6 +93,14 @@ int main(void) {
   /* 4.51 repeats the same geometry and has its own exact dump/firmware ID. */
   check(0x04510001,0x04510001,0x230);
   check(0x04510000,0,0);
+  /* 4.50 (issue #37) matches 4.51 byte for byte but is exact-only too. */
+  check(0x04500005,0x04500005,0x230);
+  check(0x04500004,0,0);
+  check(0x04500006,0,0);
+  /* 4.03 shares the same layout and is exact-only as well. */
+  check(0x04030000,0x04030000,0x230);
+  check(0x04030001,0,0);
+  check(0x04020000,0,0);
   /* 5.10 has its own intermediate geometry, not 4.51 or 6.02's ABI. */
   check(0x05100022,0,0);
   check(0x05100024,0,0);

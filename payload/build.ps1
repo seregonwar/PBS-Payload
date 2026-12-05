@@ -157,8 +157,9 @@ $sourceNames = if ($Kind -eq 'dump') {
   @('platform/ps5/main.c', 'platform/ps5/offset_dump.c', 'platform/ps5/module_dump.c',
     'platform/ps5/request_template.c', 'platform/ps5/worker.c', 'platform/ps4/worker/client.c',
     'platform/ps4/worker/remote.c', 'common/process/inject.c',
-    'common/http/server.c', 'common/input/controller.c', 'common/config/config.c',
-    'common/log/log.c')
+    'common/http/server.c', 'common/input/controller.c',
+    'common/diagnostics/problem_log.c', 'platform/ps5/session_report.c',
+    'common/config/config.c', 'common/log/log.c')
 }
 if ($Kind -eq 'stream' -and $Ps5Controller -eq 1) {
   $sourceNames += 'platform/ps5/controller.c'
@@ -175,6 +176,11 @@ if ($Kind -eq 'stream') {
 $kernelHeader = Join-Path $sdk 'target\include\ps5\kernel.h'
 $sdkDefines = @()
 $sdkDefines += "-DPBS_PS5_CONTROLLER=$Ps5Controller"
+# The session report names the payload version; VERSION is major.minor.patch.
+$versionParts = (Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim().Split('.')
+$sdkDefines += "-DPBS_VERSION_MAJOR=$($versionParts[0])"
+$sdkDefines += "-DPBS_VERSION_MINOR=$($versionParts[1])"
+$sdkDefines += "-DPBS_VERSION_PATCH=$($versionParts[2])"
 if($TesterRelease){$sdkDefines += '-DPBS_TESTER_RELEASE'}
 if($Ps5NoNativeRateDefault){$sdkDefines += '-DPBS_PS5_NO_NATIVE_RATE_DEFAULT'}
 if($Ps5OffsetDumpDefault){$sdkDefines += '-DPBS_PS5_OFFSET_DUMP_DEFAULT'}

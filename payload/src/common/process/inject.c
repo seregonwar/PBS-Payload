@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* PBS - PS5 Broadcast Stream: remote calls inside another process. */
+/* Remote calls inside another process (ptrace attach, register frames,
+ * single-step return detection), shared by the PS4 and PS5 payloads. */
 
 #include "common/process/inject.h"
 #include "platform/ps4/system/credentials.h"
