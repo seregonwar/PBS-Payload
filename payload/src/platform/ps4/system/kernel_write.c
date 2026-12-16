@@ -49,12 +49,31 @@ static int find_copyin(intptr_t *out, unsigned *seen, FILE *log) {
   return 0;
 }
 
+static int has_rep_movsq(const unsigned char *buf, size_t len) {
+  for (size_t j = 0; j + sizeof rep_movsq <= len; ++j) {
+    if (!memcmp(buf + j, rep_movsq, sizeof rep_movsq)) return 1;
+  }
+  return 0;
+}
+
 int pbs_ps4_kernel_write_init(FILE *log) {
   if (initialized) return ready ? 0 : -1;
   initialized = 1;
   intptr_t real = 0;
   unsigned seen = 0;
   if (find_copyin(&real, &seen, log)) {
+    /* Older firmwares (such as 9.00) do not share the 14.x copyin prologue;
+     * accept the SDK entry only when readback confirms the qword rep movs body. */
+    unsigned char sdk_buf[0x100];
+    if (seen == 0 && KERNEL_ADDRESS_COPYIN &&
+        !kernel_copyout(KERNEL_ADDRESS_COPYIN, sdk_buf, sizeof sdk_buf) &&
+        has_rep_movsq(sdk_buf, sizeof sdk_buf)) {
+      if (log)
+        fprintf(log, "kwrite: verified SDK copyin (+%lx)\n",
+                (long)(KERNEL_ADDRESS_COPYIN - KERNEL_ADDRESS_IMAGE_BASE));
+      ready = 1;
+      return 0;
+    }
     if (log)
       fprintf(log, "kwrite: copyin discovery failed near copyout=%p (%u prologues)\n",
               (void *)KERNEL_ADDRESS_COPYOUT, seen);

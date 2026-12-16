@@ -158,7 +158,7 @@ the other profiles were added.
 | 14.00 | validated on hardware (kernel fw `0x14008001`): runtime layout discovery found ACMGR `+0x3b3830` and gates `+0x3673f5`/`+0x3678e1`; the 720p HTTP worker stream completed |
 | 14.02 | validated on hardware (kernel fw `0x14020001`): runtime layout discovery found ACMGR `+0x3b3ba0` and gates `+0x367765`/`+0x367c51`, all six `kern_ptrace` gate sites armed, ptrace identity adopted, Avcap Init/Open/Start all `0x0`, and 3591 frames decoded from `/video.h264` over a 62 s run at 58 fps. The earlier read-only dump reported ACMGR `+0x3b3830` and gates `+0x3673f5`/`+0x3678e1`, so two kernel-code variants are covered by the same runtime scanner |
 | 11.00 | validated on hardware: 720p worker backend, ~59.9 fps over 180 s sessions, video read through exported `sceVshAvcapReadVideo` |
-| 9.00 | kernel layout (acmgr + both gates) discovered at runtime; Avcap exports measured; capture internals not validated |
+| 9.00 | validated on hardware (kernel fw `0x09008031`): runtime layout discovery found ACMGR `+0x8bc20` and gates `+0x41f4e5`/`+0x41f9d1`, SDK `copyin` verified at `+0x2716a0`, Avcap Init/Open/Start all `0x0`, 720p60 HTTP worker stream sustained at 59.9 fps (129566 frames over 36+ min; 351 frames independently decoded from `/video.h264` in a 6 s capture) |
 | 6.72 | validated on hardware (fw `0x06720001`): runtime layout (acmgr `+0x233bd0`, gates `+0x10f879`/`+0x10fd22`), 720p60 worker backend, mmap placement, HTTP streaming |
 
 PS4 kernel offsets do not transfer between releases, so a build without a
