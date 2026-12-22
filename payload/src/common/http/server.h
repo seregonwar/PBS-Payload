@@ -19,6 +19,26 @@
  * stale, jumps to the newest frame and asks capture for a fresh IDR instead of
  * replaying lag. A shorter stall keeps the queued frames. */
 #define PBS_H264_RTP_MAX_BACKLOG 6
+
+/* Optional HTTP authentication. Longest token the server stores; a longer one
+ * is refused rather than truncated. */
+#define PBS_AUTH_TOKEN_MAX 64
+/* Rejections reported individually before the server switches to counting
+ * only, so a hostile client cannot fill or rotate the operator log. */
+#define PBS_AUTH_REPORT_LIMIT 5
+/* Called from a client thread when a request is rejected, with a fixed
+ * message that never contains a submitted value. The implementation must be
+ * safe to call from several threads. */
+typedef void (*pbs_http_auth_report_fn)(const char *message);
+/* Enable authentication for every route except the viewer page, the banner and
+ * POST /auth. Call before pbs_h264_server_start(); a NULL or empty token (the
+ * PS4 default, since that platform never calls this) leaves every route open,
+ * exactly as before. Only the first PBS_AUTH_REPORT_LIMIT rejections reach
+ * `report`, so a hostile client cannot fill the operator log. */
+void pbs_h264_server_set_auth(const char *token, pbs_http_auth_report_fn report);
+/* Total rejected requests, including the ones that were never reported. */
+unsigned pbs_h264_server_auth_rejected(void);
+
 int pbs_h264_server_start(int port, int width, int height, const unsigned char *sps, size_t sps_len,
                            const unsigned char *pps, size_t pps_len);
 int pbs_h264_server_start_at_rate(int port, int width, int height, int fps,

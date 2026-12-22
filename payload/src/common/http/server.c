@@ -148,6 +148,7 @@ static void profile_reply(int fd, int code, const char *message) {
   int h = snprintf(header, sizeof header, "HTTP/1.1 %d Profile\r\nContent-Type: application/json\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", code, n);
   send_all(fd, header, (size_t)h); send_all(fd, body, (size_t)n);
 }
+#include "common/http/auth.h"
 #include "common/http/controller_routes.h"
 static void select_profile(int fd, const char *path) {
   int height = 0, consumed = 0, code = 200;
@@ -694,6 +695,9 @@ static void *client_thread(void *arg) {
   }
   int rtp_port = 0, consumed = 0;
   if (sscanf(path, "/rtp/video?port=%d%n", &rtp_port, &consumed) != 1 || path[consumed] || rtp_port < 1024 || rtp_port > 65534) rtp_port = 0;
+  /* Checked before a media slot is taken, so a rejected request cannot use up
+   * one of the eight. Without a configured token this always continues. */
+  if (!auth_gate(fd, method, path, request)) goto done;
   if (!strcmp(path, "/frames") || !strcmp(path, "/audio") || !strcmp(path, "/video.h264") ||
       !strcmp(path, "/audio.wav") || rtp_port) {
     pthread_mutex_lock(&live.lock);
@@ -712,6 +716,7 @@ static void *client_thread(void *arg) {
       send_all(fd, missing, sizeof missing - 1);
     }
   }
+  else if (!strcmp(method, "POST") && !strcmp(path, "/auth")) auth_grant(fd, request, &used, sizeof request);
   else if (!strncmp(path,"/input/",7)) input_route(fd,method,path,request,used);
   else if (!strcmp(method, "GET") && !strcmp(path, "/config.json")) configuration(fd);
   else if (!strcmp(method, "GET") && !strcmp(path, "/status.json")) status(fd);
