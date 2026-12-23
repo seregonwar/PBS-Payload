@@ -5,6 +5,18 @@ numeric version; a release tag may add a suffix (`v0.2.0-beta.1`).
 
 ## Unreleased
 
+### PS5 controller: load the libraries libScePad depends on
+
+- `libSceIpmi` and `libSceMbus` are now loaded before `libScePad`.
+  `sceKernelLoadStartModule` did not load them, so on FW 13.00 `scePadInit`
+  called an unresolved `sceMbusInit` and the payload froze at startup, before
+  capture and HTTP: the last `controller.log` line was `Calling scePadInit` and
+  the next launch reported "PBS is already running". Verified on 13.00
+  (`0x13000040`): `scePadInit` -> 0, virtual pad registered, 1440p 60 fps
+  stream with audio.
+- If either library cannot be loaded, the controller is disabled for the run
+  and `scePadInit` is not called; capture still starts.
+
 ### PS5 14.23: exact capture profile, stale resource callback recovery
 
 - Added `payload/src/platform/ps5/offset/1423.c` for firmware `0x14230000`

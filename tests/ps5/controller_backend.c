@@ -11,6 +11,8 @@ static uint32_t firmware = 0x09400008;
 static int init_rc, add_rc, delete_rc, privilege_rc, insert_rc;
 static int init_calls, add_calls, delete_calls, privilege_value, missing_export, invalid_id;
 static int require_load, module_loaded, load_calls, load_rc;
+/* libSceIpmi and libSceMbus, in the order libScePad needs them. */
+static int require_dependencies, ipmi_loaded, mbus_loaded, ipmi_rc, mbus_rc;
 static unsigned char inserted[0x80];
 
 uint32_t kernel_get_fw_version(void) {
@@ -21,7 +23,14 @@ void pbs_input_configure(const pbs_input_backend *backend, void *opaque) {
   configured = backend;
 }
 int kernel_dynlib_handle(pid_t pid, const char *name, uint32_t *handle) {
-  assert(pid == getpid() && !strcmp(name, "libScePad.sprx"));
+  assert(pid == getpid());
+  if (!strcmp(name, "libSceIpmi.sprx") || !strcmp(name, "libSceMbus.sprx")) {
+    int loaded = !strcmp(name, "libSceIpmi.sprx") ? ipmi_loaded : mbus_loaded;
+    if (require_dependencies && !loaded) return -1;
+    *handle = 2;
+    return 0;
+  }
+  assert(!strcmp(name, "libScePad.sprx"));
   if (require_load && !module_loaded) {
     return -1;
   }
@@ -36,7 +45,18 @@ int sceKernelLoadStartModule(const char *name, size_t size, const void *args, ui
   (void)flags;
   (void)options;
   (void)result;
+  if (!strcmp(name, "/system/common/lib/libSceIpmi.sprx")) {
+    assert(!mbus_loaded && !module_loaded);
+    ipmi_loaded = ipmi_rc > 0;
+    return ipmi_rc;
+  }
+  if (!strcmp(name, "/system/common/lib/libSceMbus.sprx")) {
+    assert(ipmi_loaded && !module_loaded);
+    mbus_loaded = mbus_rc > 0;
+    return mbus_rc;
+  }
   assert(!strcmp(name, "/system/common/lib/libScePad.sprx"));
+  assert(!require_dependencies || (ipmi_loaded && mbus_loaded));
   load_calls++;
   module_loaded = 1;
   return load_rc;
@@ -107,6 +127,9 @@ static void reset(void) {
   init_calls = add_calls = delete_calls = privilege_value = missing_export = invalid_id = 0;
   require_load = module_loaded = load_calls = 0;
   load_rc = 0x2023;
+  require_dependencies = ipmi_loaded = mbus_loaded = 0;
+  ipmi_rc = 0x2021;
+  mbus_rc = 0x2022;
 }
 int main(void) {
   static const uint32_t firmwares[] = {0x03200004, 0x04000042, 0x04030000, 0x04500005, 0x04510001, 0x05000040, 0x05100023,
@@ -142,6 +165,24 @@ int main(void) {
   assert(!connect_pad(NULL) && load_calls == 1 && init_calls == 1 && pad.owned);
   assert(!connect_pad(NULL) && load_calls == 1 && add_calls == 1);
   assert(!destroy_pad(NULL));
+
+  /* libSceIpmi, then libSceMbus, are loaded before libScePad. Without either,
+   * scePadInit would freeze the process, so it must never be reached. */
+  reset();
+  require_load = require_dependencies = 1;
+  assert(!pbs_ps5_controller_prepare() && ipmi_loaded && mbus_loaded);
+  assert(load_calls == 1 && init_calls == 1 && pad.ready);
+  assert(!destroy_pad(NULL));
+  for (int missing = 0; missing < 2; missing++) {
+    reset();
+    require_load = require_dependencies = 1;
+    if (missing) mbus_rc = -1;
+    else ipmi_rc = -1;
+    assert(pbs_ps5_controller_prepare() && !load_calls && !init_calls && pad.unhealthy);
+    assert(!pbs_ps5_controller_registration_crashed());
+    assert(connect_pad(NULL) && !init_calls && !add_calls);
+    assert(!destroy_pad(NULL));
+  }
 
   /* A startup failure disables the controller for the run: connect does not
    * retry the load or the initialization while the capture is active. */
