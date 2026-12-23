@@ -73,9 +73,32 @@ int pbs_ps5_controller_registration_crashed(void) {
 void pbs_ps5_controller_clear_crash(void) {
   registration_marker(0);
 }
+/* sceKernelLoadStartModule does not load what a module depends on. libScePad
+ * calls libSceMbus, which calls libSceIpmi; with those absent (observed on
+ * 13.00) scePadInit jumps through the unresolved sceMbusInit import and the
+ * whole process freezes, unkillable. Load them first, dependencies before
+ * dependents, so that libScePad's imports can be bound when it is loaded. */
+static int load_dependencies(void) {
+  static const char *const names[] = {"libSceIpmi.sprx", "libSceMbus.sprx"};
+  for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
+    uint32_t module = 0;
+    if (!kernel_dynlib_handle(getpid(), names[i], &module)) continue;
+    char path[64], step[64];
+    snprintf(path, sizeof path, "/system/common/lib/%s", names[i]);
+    snprintf(step, sizeof step, "Load %s", names[i]);
+    int rc = sceKernelLoadStartModule(path, 0, NULL, 0, NULL, NULL);
+    log_result(step, rc);
+    if (rc <= 0) return -1;
+  }
+  return 0;
+}
 static int prepare(void) {
   if (pad.ready) {
     return 0;
+  }
+  if (load_dependencies()) {
+    log_result("libScePad dependency unavailable; controller disabled", -1);
+    return -1;
   }
   uint32_t module = 0;
   if (kernel_dynlib_handle(getpid(), "libScePad.sprx", &module)) {
