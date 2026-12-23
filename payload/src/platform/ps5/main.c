@@ -22,6 +22,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <ps5/kernel.h>
@@ -47,6 +48,8 @@
 #include "platform/ps5/session_report.h"
 
 #define PBS_PS5_RUNTIME_REVISION "native-request-v3"
+/* Name shown in process lists; p_comm holds at most 19 characters. */
+#define PBS_PROCESS_NAME "pbs.elf"
 #define PBS_STRINGIFY_VALUE(value) #value
 #define PBS_STRINGIFY(value) PBS_STRINGIFY_VALUE(value)
 #if defined(PBS_VERSION_MAJOR) && defined(PBS_VERSION_MINOR) && defined(PBS_VERSION_PATCH)
@@ -673,6 +676,9 @@ static int release_capture_step(void *opaque,pbs_ps5_release_step step) {
 
 /* Production entry point: exported capture APIs and caller-owned handles. */
 int main(int argc, char **argv) {
+  /* ELF loaders start every payload sent over the network as "payload.elf".
+   * Thread id -1 renames the process, so process managers can identify it. */
+  syscall(SYS_thr_set_name, -1, PBS_PROCESS_NAME);
   const char *mode = argc > 1 ? argv[1] : "avserve";
   /* The report records the launch arguments as received, before the
    * avserve shorthand is expanded into the internal open request. */

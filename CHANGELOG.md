@@ -83,6 +83,12 @@ numeric version; a release tag may add a suffix (`v0.2.0-beta.1`).
   relative target lands inside the kernel text; a firmware without them simply
   arms the two original sites.
 
+### PS5: recognizable process name
+
+- The payload now names its process `pbs.elf`. Sent over the network it was
+  listed as `payload.elf`, like any other payload, so it could not be told
+  apart in a process manager.
+
 ## v0.4.0-beta.11 — 2026-11-29
 
 Beta, pre-release. The PS5 virtual controller initializes libScePad at startup,
