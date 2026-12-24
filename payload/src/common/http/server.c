@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -56,6 +57,9 @@ static struct {
   int restart_request;
   int profiles_enabled, profile_pending, profile_changing, profile_height, profile_error, profile_error_height;
   unsigned profile_mask;
+  int fps_enabled, fps_pending, fps_changing, fps_target, fps_error;
+  int bitrate_enabled, bitrate_pending, bitrate_changing, bitrate_error;
+  int bitrate_kbps, bitrate_target, bitrate_max_kbps;
   uint64_t generation;
   FILE *rec;
   int rec_headers_pending;
@@ -103,7 +107,7 @@ void pbs_h264_enable_profiles(void) {
 }
 void pbs_h264_enable_profile_mask(unsigned mask) {
   pthread_mutex_lock(&live.lock);
-  live.profiles_enabled=1; live.profile_mask=mask&PBS_CAPTURE_PROFILES_ALL;
+  live.profiles_enabled=1; live.profile_mask=mask;
   pthread_mutex_unlock(&live.lock);
 }
 int pbs_h264_take_profile_request(int *height) {
@@ -118,6 +122,57 @@ void pbs_h264_profile_failed(void) {
   live.profile_error = 1; live.profile_changing = live.profile_pending = 0;
   live.profile_error_height = live.profile_height;
   live.profile_height = live.height;
+  pthread_mutex_unlock(&live.lock);
+}
+void pbs_h264_enable_fps(void) {
+  pthread_mutex_lock(&live.lock);
+  live.fps_enabled = 1;
+  pthread_mutex_unlock(&live.lock);
+}
+int pbs_h264_take_fps_request(int *fps) {
+  pthread_mutex_lock(&live.lock);
+  int requested = live.fps_pending;
+  if (requested) { *fps = live.fps_target; live.fps_pending = 0; }
+  pthread_mutex_unlock(&live.lock);
+  return requested;
+}
+void pbs_h264_fps_failed(void) {
+  pthread_mutex_lock(&live.lock);
+  live.fps_error = 1; live.fps_changing = live.fps_pending = 0;
+  live.fps_target = live.fps;
+  pthread_mutex_unlock(&live.lock);
+}
+void pbs_h264_set_bitrate(int kbps, int max_kbps) {
+  pthread_mutex_lock(&live.lock);
+  if (max_kbps > 0) live.bitrate_max_kbps = max_kbps;
+  if (kbps > 0) {
+    live.bitrate_kbps = kbps;
+    if (!live.bitrate_changing) live.bitrate_target = kbps;
+  }
+  pthread_mutex_unlock(&live.lock);
+}
+void pbs_h264_enable_live_bitrate(void) {
+  pthread_mutex_lock(&live.lock);
+  live.bitrate_enabled = 1;
+  pthread_mutex_unlock(&live.lock);
+}
+int pbs_h264_take_bitrate_request(int *kbps) {
+  pthread_mutex_lock(&live.lock);
+  int requested = live.bitrate_pending;
+  if (requested) { *kbps = live.bitrate_target; live.bitrate_pending = 0; }
+  pthread_mutex_unlock(&live.lock);
+  return requested;
+}
+void pbs_h264_bitrate_applied(void) {
+  pthread_mutex_lock(&live.lock);
+  live.bitrate_kbps = live.bitrate_target;
+  live.bitrate_error = 0; live.bitrate_changing = live.bitrate_pending = 0;
+  pthread_mutex_unlock(&live.lock);
+}
+void pbs_h264_bitrate_failed(void) {
+  pthread_mutex_lock(&live.lock);
+  live.bitrate_error = 1; live.bitrate_changing = live.bitrate_pending = 0;
+  live.bitrate_target = live.bitrate_kbps;
   pthread_mutex_unlock(&live.lock);
 }
 
@@ -160,11 +215,50 @@ static void select_profile(int fd, const char *path) {
   if (!live.profiles_enabled) { code = 501; message = "This capture backend does not support resolution changes"; }
   else if (!(live.profile_mask & pbs_capture_profile_bit(height))) { code=422; message="This firmware does not support that capture resolution"; }
   else if (live.rec || live.rec_pending) { code = 409; message = "Stop recording before changing resolution"; }
-  else if (live.profile_changing) { code = 409; message = "A resolution change is already in progress"; }
+  else if (live.profile_changing || live.fps_changing || live.bitrate_changing) { code = 409; message = "A capture quality change is already in progress"; }
   else if (height == live.height) { message = "Resolution already active"; }
   else {
     live.profile_height = height; live.profile_pending = live.profile_changing = 1;
     live.profile_error = live.profile_error_height = 0; live.restart_request = 1;
+  }
+  pthread_mutex_unlock(&live.lock);
+  profile_reply(fd, code, message);
+}
+static void select_fps(int fd, const char *path) {
+  int fps = 0, consumed = 0, code = 200;
+  const char *message = "Frame rate change requested";
+  if (sscanf(path, "/capture/fps?fps=%d%n", &fps, &consumed) != 1 ||
+      path[consumed] || (fps != 30 && fps != 60)) {
+    profile_reply(fd, 400, "Unsupported frame rate"); return;
+  }
+  pthread_mutex_lock(&live.lock);
+  if (!live.fps_enabled) { code = 501; message = "This capture backend does not support frame rate changes"; }
+  else if (live.rec || live.rec_pending) { code = 409; message = "Stop recording before changing frame rate"; }
+  else if (live.profile_changing || live.fps_changing || live.bitrate_changing) { code = 409; message = "A capture quality change is already in progress"; }
+  else if (fps == live.fps) { message = "Frame rate already active"; }
+  else {
+    live.fps_target = fps; live.fps_pending = live.fps_changing = 1;
+    live.fps_error = 0; live.restart_request = 1;
+  }
+  pthread_mutex_unlock(&live.lock);
+  profile_reply(fd, code, message);
+}
+static void select_bitrate(int fd, const char *path) {
+  int kbps = 0, consumed = 0, code = 200;
+  const char *message = "Bitrate change requested";
+  if (sscanf(path, "/capture/bitrate?kbps=%d%n", &kbps, &consumed) != 1 ||
+      path[consumed] || kbps < 1000 || kbps > 15000) {
+    profile_reply(fd, 400, "Unsupported bitrate"); return;
+  }
+  pthread_mutex_lock(&live.lock);
+  if (!live.bitrate_enabled) { code = 501; message = "This capture backend does not support bitrate changes"; }
+  else if (kbps > live.bitrate_max_kbps) { code = 422; message = "This capture backend does not support that bitrate"; }
+  else if (live.rec || live.rec_pending) { code = 409; message = "Stop recording before changing bitrate"; }
+  else if (live.profile_changing || live.fps_changing || live.bitrate_changing) { code = 409; message = "A capture quality change is already in progress"; }
+  else if (kbps == live.bitrate_kbps) { message = "Bitrate already active"; }
+  else {
+    live.bitrate_target = kbps; live.bitrate_pending = live.bitrate_changing = 1;
+    live.bitrate_error = 0;
   }
   pthread_mutex_unlock(&live.lock);
   profile_reply(fd, code, message);
@@ -502,7 +596,7 @@ static void rtp_stream(int fd, int port) {
   pbs_video_free(copy, capacity);close(target.socket);
 }
 static void configuration(int fd) {
-  char sps[257], pps[257], body[1536], audio[160], resolutions[64];
+  char sps[257], pps[257], body[1792], audio[160], resolutions[80];
 #ifdef PBS_PS4
   const char *platform = "PS4";
 #else
@@ -510,8 +604,8 @@ static void configuration(int fd) {
 #endif
   pthread_mutex_lock(&live.lock);
   size_t used=1;resolutions[0]='[';
-  const int heights[]={720,1080,1440,2160};
-  for (unsigned i=0;i<4;i++) if (live.profiles_enabled && (live.profile_mask&pbs_capture_profile_bit(heights[i])))
+  const int heights[]={360,540,720,1080,1440,2160};
+  for (unsigned i=0;i<6;i++) if (live.profiles_enabled && (live.profile_mask&pbs_capture_profile_bit(heights[i])))
     used+=(size_t)snprintf(resolutions+used,sizeof resolutions-used,"%s%d",used>1?",":"",heights[i]);
   resolutions[used++]=']';resolutions[used]=0;
   for (size_t i = 0; i < live.sps_len; i++) snprintf(sps + i*2, 3, "%02x", live.sps[i]);
@@ -519,9 +613,11 @@ static void configuration(int fd) {
   if (!strcmp(live.audio_codec, "none")) snprintf(audio, sizeof audio, "null");
   else snprintf(audio, sizeof audio, "{\"codec\":\"%s\",\"channels\":%d,\"rate\":%d,\"bits\":32}",
       live.audio_codec[0] ? live.audio_codec : "pcm_f32le", live.audio_channels, live.audio_rate);
-  int n = snprintf(body, sizeof body, "{\"platform\":\"%s\",\"width\":%d,\"height\":%d,\"fps\":%d,\"codec\":\"avc1.%02x%02x%02x\",\"sps\":\"%s\",\"pps\":\"%s\",\"audio\":%s,\"resolutions\":%s,\"requested_height\":%d,\"profile_changing\":%s,\"profile_error\":%s,\"profile_error_height\":%d}", platform, live.width, live.height, live.fps, live.sps[1], live.sps[2], live.sps[3], sps, pps, audio,
+  int n = snprintf(body, sizeof body, "{\"platform\":\"%s\",\"width\":%d,\"height\":%d,\"fps\":%d,\"codec\":\"avc1.%02x%02x%02x\",\"sps\":\"%s\",\"pps\":\"%s\",\"audio\":%s,\"resolutions\":%s,\"requested_height\":%d,\"profile_changing\":%s,\"profile_error\":%s,\"profile_error_height\":%d,\"fps_options\":%s,\"fps_changing\":%s,\"fps_error\":%s,\"bitrate_kbps\":%d,\"bitrate_max_kbps\":%d,\"bitrate_changing\":%s,\"bitrate_error\":%s}", platform, live.width, live.height, live.fps, live.sps[1], live.sps[2], live.sps[3], sps, pps, audio,
       resolutions, live.profile_changing ? live.profile_height : live.height,
-      live.profile_changing ? "true" : "false", live.profile_error ? "true" : "false", live.profile_error_height);
+      live.profile_changing ? "true" : "false", live.profile_error ? "true" : "false", live.profile_error_height,
+      live.fps_enabled ? "[30,60]" : "[]", live.fps_changing ? "true" : "false", live.fps_error ? "true" : "false",
+      live.bitrate_kbps, live.bitrate_max_kbps, live.bitrate_changing ? "true" : "false", live.bitrate_error ? "true" : "false");
   pthread_mutex_unlock(&live.lock);
   if (n > 0 && (size_t)n < sizeof body) reply(fd, "application/json", body, (size_t)n);
 }
@@ -729,9 +825,9 @@ static void *client_thread(void *arg) {
   else if (!strcmp(method, "POST") && !strcmp(path, "/record/start")) {
     pthread_mutex_lock(&live.lock);
     storage_load();
-    if (live.profile_changing) {
+    if (live.profile_changing || live.fps_changing || live.bitrate_changing) {
       pthread_mutex_unlock(&live.lock);
-      profile_reply(fd, 409, "Wait for the resolution change before recording");
+      profile_reply(fd, 409, "Wait for the capture change before recording");
       goto done;
     }
     if (!live.rec && !live.rec_pending) {
@@ -752,6 +848,10 @@ static void *client_thread(void *arg) {
     reply(fd, "application/json", "{}", 2);
   } else if (!strcmp(method, "POST") && !strncmp(path, "/capture/profile", 16)) {
     select_profile(fd, path);
+  } else if (!strcmp(method, "POST") && !strncmp(path, "/capture/fps", 12)) {
+    select_fps(fd, path);
+  } else if (!strcmp(method, "POST") && !strncmp(path, "/capture/bitrate", 16)) {
+    select_bitrate(fd, path);
   } else if (!strcmp(method, "POST") && !strcmp(path, "/capture/restart")) {
     pthread_mutex_lock(&live.lock); live.restart_request = 1; pthread_mutex_unlock(&live.lock);
     reply(fd, "application/json", "{}", 2);
@@ -773,8 +873,15 @@ done:
 static void *accept_thread(void *arg) {
   (void)arg;
   while (pbs_h264_server_running()) {
+    /* macOS does not wake a blocking accept merely because another thread
+     * shutdown() the listener. A bounded poll keeps portable shutdown prompt
+     * without closing the descriptor behind accept's back. */
+    struct pollfd input = {.fd = live.listener, .events = POLLIN};
+    int ready = poll(&input, 1, 100);
+    if (ready < 0) { if (errno == EINTR) continue; break; }
+    if (!ready) continue;
     int fd = accept(live.listener, NULL, NULL);
-    if (fd < 0) { if (errno == EINTR) continue; break; }
+    if (fd < 0) { if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue; break; }
     pthread_mutex_lock(&live.lock);
     int slot = -1;
     for (int i = 0; i < 16; ++i) if (!live.worker_active[i]) { slot = i; break; }
@@ -831,6 +938,7 @@ int pbs_h264_server_start_at_rate(int port, int width, int height, int fps,
     live.last_keyframe_ms = live.last_key_request_ms = live.started;
     live.width = width; live.height = height; live.fps = fps;
     if (live.profile_changing && live.profile_height == height) live.profile_changing = 0;
+    if (live.fps_changing && live.fps_target == fps) live.fps_changing = 0;
     memcpy(live.sps, sps, sps_len); live.sps_len = sps_len;
     memcpy(live.pps, pps, pps_len); live.pps_len = pps_len;
     live.generation++; live.key_request = 1;

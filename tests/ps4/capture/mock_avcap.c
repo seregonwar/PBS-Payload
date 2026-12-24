@@ -141,7 +141,18 @@ int pbs_ps4_videoout_bus_snapshot(unsigned *flags, unsigned char raw_output[0x28
 }
 int pbs_ps4_open(void **handle, const void *params) {
   const uint32_t *p = params;
-  if (p[0x40/4] != 3749 || p[0x44/4] != 2657 || p[0x08/4] != 19 || p[1] != 0) return -1;
+  const unsigned fps = p[0x1c/4];
+  const unsigned bitrate_kbps = p[0x14/4] / 1000u;
+  unsigned height = 0;
+  if (p[0x08/4] == 13 || p[0x08/4] == 17) height = 360;
+  else if (p[0x08/4] == 14 || p[0x08/4] == 18) height = 540;
+  else if (p[0x08/4] == 15 || p[0x08/4] == 19) height = 720;
+  else if (p[0x08/4] == 16 || p[0x08/4] == 20) height = 1080;
+  if (!height || pbs_ps4_profile_id(height, fps) != p[0x08/4] ||
+      p[0x08/4] != p[0x0c/4] || bitrate_kbps < 1000 || bitrate_kbps > 15000 ||
+      p[0x40/4] != (uint32_t)((double)bitrate_kbps * 0.262 + 1129.9) ||
+      p[0x44/4] != (uint32_t)((double)bitrate_kbps * 0.2103 + 554.98) || p[1] != 0)
+    return -1;
   ++open_attempts;
   const char *busy = getenv("PBS_MOCK_OPEN_BUSY_COUNT");
   if (busy && open_attempts <= strtoul(busy, NULL, 10)) {
@@ -248,6 +259,16 @@ int pbs_ps4_read(void *handle, void *out, size_t size, void *info, int flags) {
   frame_count++;
   usleep(16000);
   return (int)frame->len;
+}
+int pbs_ps4_set_bitrate(void *handle, unsigned bitrate_kbps, unsigned fps) {
+  if (handle != &mock_handle || bitrate_kbps < 1000 || bitrate_kbps > 15000 ||
+      (fps != 30 && fps != 60)) return -1;
+  if (getenv("PBS_MOCK_FAIL_SETINFO")) {
+    fprintf(mock_log, "MOCK SetInfo(5) bitrate=%u fps=%u refused\n", bitrate_kbps, fps);
+    return -1;
+  }
+  fprintf(mock_log, "MOCK SetInfo(5) bitrate=%u fps=%u\n", bitrate_kbps, fps);
+  return 0;
 }
 int pbs_ps4_keyframe(void *handle) {
   if (handle != &mock_handle) return -1;

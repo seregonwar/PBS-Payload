@@ -25,4 +25,5 @@ int pbs_ps4_remote_info(void *handle, unsigned type, void *out, size_t size);
 int pbs_ps4_remote_static_info(unsigned type, void *out, size_t size);
 int pbs_ps4_remote_read(void *handle, void *out, size_t size, void *info, int flags);
 int pbs_ps4_remote_keyframe(void *handle);
+int pbs_ps4_remote_set_bitrate(void *handle, unsigned bitrate_kbps, unsigned fps);
 int pbs_ps4_remote_status(unsigned char *status);

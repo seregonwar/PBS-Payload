@@ -16,7 +16,7 @@ static int snapshot_fail, snapshot_calls;
 static uint32_t forced_open_error;
 int pbs_ps4_admission_snapshot(FILE *log, const pbs_ps4_firmware *fw,
                                 const char *stage, unsigned profile) {
-  assert(log && fw && stage && (profile == 2 || profile == 19 || profile == 20 || profile == 24));
+  assert(log && fw && stage && (profile == 2 || profile == 24 || (profile >= 13 && profile <= 20)));
   ++snapshot_calls;
   return snapshot_fail ? -1 : 0;
 }
@@ -51,7 +51,7 @@ int pbs_ps4_admission_snapshot(FILE *log, const pbs_ps4_firmware *fw,
 #define FRAME_LEN 100u
 
 static unsigned char target[TARGET_SIZE];
-static int ready_calls, open_calls, start_calls, stop_calls, close_calls;
+static int ready_calls, open_calls, start_calls, stop_calls, close_calls, setinfo_calls;
 static int info_calls, static_calls, dequeue_calls, consume_calls;
 static int idle_calls, fail_idle;
 static unsigned char native_status = 1;
@@ -59,6 +59,8 @@ static int lifecycle_missing, lifecycle_fail_pre, lifecycle_budget;
 static int lifecycle_acquires, lifecycle_releases, lifecycle_sets;
 static int lifecycle_fail_clear;
 static uint64_t request_word_usage, request_word_profile;
+static uint64_t setinfo_type, setinfo_size;
+static uint32_t setinfo_payload[PBS_PS4_BITRATE_SETINFO_WORDS];
 static int fail_start;
 static long dequeue_result = FRAME_LEN, consume_result;
 static int fail_metadata;
@@ -83,7 +85,7 @@ static void setup_native_module(void) {
 }
 
 static void reset_counters(void) {
-  ready_calls = open_calls = start_calls = stop_calls = close_calls = 0;
+  ready_calls = open_calls = start_calls = stop_calls = close_calls = setinfo_calls = 0;
   info_calls = static_calls = dequeue_calls = consume_calls = 0;
   request_word_usage = request_word_profile = 0;
   fail_start = 0;
@@ -344,6 +346,11 @@ static long call(pbs_inject_t *ctx, intptr_t fn, const uint64_t args[6]) {
       return (long)sizeof pps;
     }
     case SETINFO_FN:
+      ++setinfo_calls;
+      setinfo_type = args[1];
+      setinfo_size = args[3];
+      if (args[1] == 5 && args[3] == sizeof setinfo_payload)
+        pbs_inject_read_at(ctx, (intptr_t)args[2], setinfo_payload, sizeof setinfo_payload);
       return 0;
     case STATIC_FN: {
       ++static_calls;
@@ -440,6 +447,13 @@ int main(void) {
 
   assert(pbs_ps4_remote_start(handle) == 0 && start_calls == 1);
   assert(pbs_ps4_remote_keyframe(handle) == 0);
+  setinfo_calls = 0;
+  assert(pbs_ps4_remote_set_bitrate(handle, 12000, 30) == 0);
+  assert(setinfo_calls == 1 && setinfo_type == 5 && setinfo_size == 0x2c);
+  assert(setinfo_payload[0] == 10909091 && setinfo_payload[1] == 12000000);
+  assert(setinfo_payload[2] == 50000 && setinfo_payload[7] == 50000);
+  assert(setinfo_payload[9] == 400000 && setinfo_payload[10] == 30);
+  assert(pbs_ps4_remote_set_bitrate(handle, 999, 30) == -1 && setinfo_calls == 1);
   unsigned char frame[FRAME_LEN], info[0x40];
   memset(frame, 0, sizeof frame);
   memset(info, 0, sizeof info);
@@ -482,6 +496,24 @@ int main(void) {
   assert(pbs_ps4_remote_close(handle) == 0 && close_calls == 1);
   assert(pbs_ps4_remote_capture_end() == 0);
   assert(pbs_ps4_remote_capture_active() == 0);
+
+  static const struct { unsigned height, width, profile30, profile60; } sizes[] = {
+    {360, 640, 13, 17}, {540, 960, 14, 18}, {720, 1280, 15, 19}
+  };
+  for (unsigned i = 0; i < sizeof sizes / sizeof sizes[0]; ++i) {
+    for (unsigned fps = 30; fps <= 60; fps += 30) {
+      reset_counters();
+      assert(pbs_ps4_remote_capture_init() == 0);
+      assert(pbs_ps4_make_video_request_ex(request, sizes[i].height, fps, 10000, 0, 0) == 0);
+      handle = NULL;
+      assert(pbs_ps4_remote_open(&handle, request) == 0);
+      assert(request_word_profile == (fps == 30 ? sizes[i].profile30 : sizes[i].profile60));
+      assert(last_ready_dimensions[0] == sizes[i].width && last_ready_dimensions[1] == sizes[i].height);
+      assert(last_ready_dimensions[2] == sizes[i].width && last_ready_dimensions[3] == sizes[i].height);
+      assert(pbs_ps4_remote_stop(handle) == 0 && pbs_ps4_remote_close(handle) == 0);
+      assert(pbs_ps4_remote_capture_end() == 0);
+    }
+  }
 
   /* 1080p uses the same ownership path, with a 1920x1080 readiness surface
    * and native profile 20 rather than advertising a larger HTTP size only. */
