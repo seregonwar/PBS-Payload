@@ -27,17 +27,40 @@ static inline uint32_t pbs_ps4_pts90k(uint64_t video_frame_index) {
   return (uint32_t)(video_frame_index * UINT64_C(1500));
 }
 
+/* RemotePlay's 60 fps profiles. Its 30 fps profiles 13, 14 and 15 (360p, 540p
+ * and 720p) are refused with 0x80a7000a on firmware 9.00. */
+static inline unsigned pbs_ps4_profile_id(unsigned height) {
+  switch (height) {
+    case 360: return 17;
+    case 540: return 18;
+    case 720: return 19;
+    case 1080: return 20;
+    default: return 0;
+  }
+}
+
+static inline unsigned pbs_ps4_width_for_height(unsigned height) {
+  switch (height) {
+    case 360: return 640;
+    case 540: return 960;
+    case 720: return 1280;
+    case 1080: return 1920;
+    default: return 0;
+  }
+}
+
 static inline int pbs_ps4_make_video_request_at_bitrate(
     uint32_t request[PBS_PS4_VIDEO_REQUEST_WORDS], unsigned height,
     unsigned usage, unsigned native_image_paste, unsigned bitrate_kbps) {
   /* Application-side bounds, not a claim that every firmware/model supports
    * every bitrate/resolution combination. Native readiness still decides. */
-  if (!request || (height != 720 && height != 1080) || usage > 1 ||
-      native_image_paste > 1 || bitrate_kbps < 1000 || bitrate_kbps > 15000)
+  const unsigned profile = pbs_ps4_profile_id(height);
+  if (!request || !profile || usage > 1 || native_image_paste > 1 ||
+      bitrate_kbps < 1000 || bitrate_kbps > 15000)
     return -1;
   memset(request, 0, PBS_PS4_VIDEO_REQUEST_SIZE);
   request[0x04 / 4] = usage;              /* Native RemotePlay: usage 0. */
-  request[0x08 / 4] = request[0x0c / 4] = height == 720 ? 19 : 20;
+  request[0x08 / 4] = request[0x0c / 4] = profile;
   const uint32_t bitrate = bitrate_kbps * 1000u;
   /* Native RemotePlay uses DIVSS by float32 1.1, then truncates. */
   request[0x10 / 4] = (uint32_t)((float)bitrate / 1.1f);
@@ -58,7 +81,7 @@ static inline int pbs_ps4_make_video_request_at_bitrate(
   /* Separate native encoder field from +0x08/+0x0c profile IDs.
    * RemotePlay +0x2fa632 sets 25 for 720p and +0x2fa654 sets 20 when
    * output width >=1920 and height >=1080. */
-  request[0x4c / 4] = height == 720 ? 25 : 20;
+  request[0x4c / 4] = height >= 1080 ? 20 : 25;
   request[0x50 / 4] = bitrate / 60;
   request[0x54 / 4] = 60;
   /* Native RemotePlay uses a named ImagePaste overlay descriptor before
@@ -80,6 +103,23 @@ static inline int pbs_ps4_make_video_request_at_bitrate(
    * PBS owns no extra privacy rectangles: leave eight degenerate zero-area
    * rectangles from memset above. Service/display capture policy remains
    * under the firmware's control. See docs/PS4_FW11_PRIVACY_MASK.md. */
+  return 0;
+}
+
+#define PBS_PS4_BITRATE_SETINFO_WORDS 11
+/* Live PicParams update passed to SetInfo(type=5, len=0x2c). The layout
+ * mirrors the bitrate/rate fields of the OpenVideoEx request. */
+static inline int pbs_ps4_make_bitrate_setinfo(
+    uint32_t payload[PBS_PS4_BITRATE_SETINFO_WORDS], unsigned bitrate_kbps) {
+  if (!payload || bitrate_kbps < 1000 || bitrate_kbps > 15000) return -1;
+  memset(payload, 0, PBS_PS4_BITRATE_SETINFO_WORDS * sizeof(uint32_t));
+  const uint32_t bitrate = bitrate_kbps * 1000u;
+  payload[0] = (uint32_t)((float)bitrate / 1.1f);
+  payload[1] = bitrate;
+  payload[2] = bitrate / 8 / 60;
+  payload[7] = bitrate / 8 / 60;
+  payload[9] = bitrate / 60;
+  payload[10] = 60;
   return 0;
 }
 

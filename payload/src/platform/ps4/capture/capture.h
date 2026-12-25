@@ -28,3 +28,4 @@ int pbs_ps4_videoout_bus_snapshot(unsigned *flags,
                                   unsigned char raw_output[0x28]);
 int pbs_ps4_read(void *handle, void *out, size_t size, void *info, int flags);
 int pbs_ps4_keyframe(void *handle);
+int pbs_ps4_set_bitrate(void *handle, unsigned bitrate_kbps);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* PS4 Avcap backend. The HTTP viewer and RTP transport are shared with PS5. */
 #include "common/http/server.h"
+#include "common/media/profiles.h"
 #include "common/diagnostics/problem_log.h"
 #include "platform/ps4/capture/capture.h"
 #include "platform/ps4/capture/request.h"
@@ -19,6 +20,7 @@
 #include "platform/ps4/capture/source_state.h"
 #endif
 #include "common/media/buffer.h"
+#include <dlfcn.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,7 +44,8 @@
 #ifndef PBS_PS4_CAPTURE_HEIGHT
 #define PBS_PS4_CAPTURE_HEIGHT 720
 #endif
-#if PBS_PS4_CAPTURE_HEIGHT != 720 && PBS_PS4_CAPTURE_HEIGHT != 1080
+#if PBS_PS4_CAPTURE_HEIGHT != 360 && PBS_PS4_CAPTURE_HEIGHT != 540 && \
+    PBS_PS4_CAPTURE_HEIGHT != 720 && PBS_PS4_CAPTURE_HEIGHT != 1080
 #error Unsupported PS4 default capture height
 #endif
 #ifndef PBS_PS4_CAPTURE_USAGE
@@ -93,6 +96,19 @@ static uint64_t milliseconds(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int ps4_neo_mode(void) {
+  typedef int (*has_neo_mode)(void);
+  static const char *const libraries[] = {
+    "/system/common/lib/libkernel_sys.sprx", "libkernel_sys.sprx", "libkernel.sprx"
+  };
+  void *kernel = NULL;
+  for (unsigned i = 0; i < sizeof libraries / sizeof libraries[0] && !kernel; ++i)
+    kernel = dlopen(libraries[i], RTLD_LAZY);
+  if (!kernel) return 0;
+  has_neo_mode has_neo = (has_neo_mode)dlsym(kernel, "sceKernelHasNeoMode");
+  return has_neo && has_neo();
 }
 
 static void ps4_static_state(FILE *log, const char *stage) {
@@ -261,7 +277,8 @@ int main(int argc, char **argv) {
 #endif
   fprintf(log, "PBS PS4 startup argc=%d argv=%p\n", argc, (void *)argv);
   int height = PBS_PS4_CAPTURE_HEIGHT;
-  int width = height == 1080 ? 1920 : 1280;
+  int width = (int)pbs_ps4_width_for_height((unsigned)height);
+  int bitrate_kbps = PBS_PS4_DEFAULT_BITRATE_KBPS;
   int port = PBS_HTTP_DEFAULT_PORT, status = 1, initialized = 0, started = 0;
   unsigned seconds = 0;
 #ifdef PBS_PS4_CAPTURE_SECONDS
@@ -271,6 +288,8 @@ int main(int argc, char **argv) {
    * Interpret options only when the loader explicitly supplies avserve. */
   for (int i = argc > 1 && !strcmp(argv[1], "avserve") ? 2 : argc; i < argc; ++i) {
     if (!strcmp(argv[i], "avserve") || !strcmp(argv[i], "noaudio")) continue;
+    if (!strcmp(argv[i], "360p")) { width = 640; height = 360; continue; }
+    if (!strcmp(argv[i], "540p")) { width = 960; height = 540; continue; }
     if (!strcmp(argv[i], "720p")) { width = 1280; height = 720; continue; }
     if (!strcmp(argv[i], "1080p")) { width = 1920; height = 1080; continue; }
     const char *value = argv[i];
@@ -321,6 +340,7 @@ int main(int argc, char **argv) {
   uint64_t overall_packets = 0, overall_bytes = 0, deadline = 0;
   int recovery_failed = 0;
   unsigned char *frame = NULL;
+  int quality_restart = 0, bitrate_restart_pending = 0;
 #ifdef PBS_PS4_CAPTURE_SECONDS
   FILE *smoke = NULL;
   uint64_t smoke_bytes = 0;
@@ -338,6 +358,16 @@ int main(int argc, char **argv) {
     goto cleanup;
   }
   initialized = 1;
+  const int neo_mode = ps4_neo_mode();
+  unsigned profile_mask = pbs_capture_profile_bit(360) |
+      pbs_capture_profile_bit(540) | pbs_capture_profile_bit(720);
+  if (neo_mode) profile_mask |= pbs_capture_profile_bit(1080);
+#if PBS_PS4_CAPTURE_FPS == 60
+  pbs_h264_enable_profile_mask(profile_mask);
+  pbs_h264_set_bitrate(bitrate_kbps, 15000);
+  pbs_h264_enable_live_bitrate();
+#endif
+  fprintf(log, "PS4 model neo=%d profiles_mask=%x\n", neo_mode, profile_mask);
   ps4_static_state(log, "after remote request");
 #if PBS_PS4_DAEMON_DUMP
   /* Match the successful admission snapshots: debug gates and the payload's
@@ -377,8 +407,13 @@ capture_open:
   }
   fprintf(log, "Low-memory 1080p30: request[0x30]=%u; native 24MiB pool, Neo budget flag disabled\n", params[0x30/4]);
 #else
+#if PBS_PS4_CAPTURE_FPS == 30
   if (pbs_ps4_make_video_request_at_rate(params, (unsigned)height, PBS_PS4_CAPTURE_USAGE,
                                  PBS_PS4_IMAGE_PASTE, PBS_PS4_CAPTURE_FPS)) {
+#else
+  if (pbs_ps4_make_video_request_at_bitrate(params, (unsigned)height, PBS_PS4_CAPTURE_USAGE,
+                                 PBS_PS4_IMAGE_PASTE, (unsigned)bitrate_kbps)) {
+#endif
     pbs_problem_record(log, PBS_PROBLEM_FATAL, "request", 0, 0,
         "video request rejected by ABI guard for %dp%d", height, PBS_PS4_CAPTURE_FPS);
     goto cleanup;
@@ -537,6 +572,10 @@ capture_open:
   }
   if (pbs_h264_server_port() != port)
     fprintf(log, "Port %d busy, serving on %d\n", port, pbs_h264_server_port());
+  if (bitrate_restart_pending) {
+    pbs_h264_bitrate_applied();
+    bitrate_restart_pending = 0;
+  }
   /* A second client may POST /capture/restart while Open/GetInfo/Start is
    * already servicing the first request. The new encoder generation fulfills
    * both requests; carrying the stale flag into the fresh Read loop would
@@ -678,6 +717,35 @@ capture_open:
       }
       usleep(1000);
     }
+    int requested_height = 0, requested_kbps = 0;
+    if (pbs_h264_take_profile_request(&requested_height)) {
+      unsigned requested_width = pbs_ps4_width_for_height((unsigned)requested_height);
+      if (!requested_width) {
+        pbs_h264_profile_failed();
+      } else {
+        fprintf(log, "Resolution change requested: %dx%d -> %ux%u\n",
+                width, height, requested_width, (unsigned)requested_height);
+        width = (int)requested_width;
+        height = requested_height;
+        (void)pbs_h264_take_restart_request();
+        quality_restart = needs_restart = 1;
+        break;
+      }
+    }
+    if (pbs_h264_take_bitrate_request(&requested_kbps)) {
+      int bitrate_rc = pbs_ps4_set_bitrate(handle, (unsigned)requested_kbps);
+      fprintf(log, "SetInfo(5) bitrate %u kbps -> %08x\n", (unsigned)requested_kbps, (unsigned)bitrate_rc);
+      if (bitrate_rc >= 0) {
+        bitrate_kbps = requested_kbps;
+        pbs_h264_bitrate_applied();
+      } else {
+        fprintf(log, "Live bitrate update refused; reopening encoder at %d kbps\n", requested_kbps);
+        bitrate_kbps = requested_kbps;
+        bitrate_restart_pending = 1;
+        quality_restart = needs_restart = 1;
+        break;
+      }
+    }
     if (pbs_h264_take_restart_request()) {
       fprintf(log, "Restart requested by HTTP client\n");
       needs_restart = 1;
@@ -754,6 +822,10 @@ capture_retry:
                        "Avcap cleanup failed; refusing to reopen a potentially active resource");
     status = 1;
     goto cleanup;
+  }
+  if (quality_restart) {
+    retries = 0;
+    quality_restart = 0;
   }
   if ((server_ready && !pbs_h264_server_running()) || retries >= 3 ||
       (deadline && milliseconds() >= deadline)) {
