@@ -39,7 +39,6 @@ static void switch_to(int height,unsigned feature) {
 int main(void) {
   assert(!pbs_h264_server_start(18092,2560,1440,sps,sizeof sps,pps,sizeof pps));
   request("POST","/capture/profile?height=1080",501);
-  request("POST","/capture/fps?fps=30",501);
   request("POST","/capture/bitrate?kbps=12000",501);
   pbs_h264_enable_profiles();
   request("GET","/config.json",200);
@@ -62,38 +61,6 @@ int main(void) {
   pbs_h264_enable_profiles();
   switch_to(1440,11);
   switch_to(2160,10);switch_to(1080,12);switch_to(720,12);switch_to(1440,11);
-  pbs_h264_enable_fps();
-  request("GET","/config.json",200);
-  assert(strstr(response,"\"fps_options\":[30,60]"));
-  request("POST","/capture/fps?fps=45",400);
-  request("POST","/capture/fps?fps=30&extra=1",400);
-  request("POST","/capture/fps?fps=60",200);
-  assert(!pbs_h264_take_restart_request());
-  request("POST","/capture/fps?fps=30",200);
-  request("POST","/capture/fps?fps=30",409);
-  request("POST","/record/start",409);
-  assert(pbs_h264_take_restart_request());
-  int requested_fps=0;
-  assert(pbs_h264_take_fps_request(&requested_fps)&&requested_fps==30);
-  assert(!pbs_h264_take_fps_request(&requested_fps));
-  pbs_h264_discontinuity();
-  assert(!pbs_h264_server_start_at_rate(18092,2560,1440,30,sps,sizeof sps,pps,sizeof pps));
-  request("GET","/config.json",200);
-  assert(strstr(response,"\"fps\":30")&&strstr(response,"\"fps_changing\":false"));
-  request("POST","/capture/fps?fps=60",200);
-  assert(pbs_h264_take_restart_request());
-  assert(pbs_h264_take_fps_request(&requested_fps)&&requested_fps==60);
-  pbs_h264_fps_failed();
-  request("GET","/config.json",200);
-  assert(strstr(response,"\"fps\":30")&&strstr(response,"\"fps_error\":true"));
-  request("POST","/capture/fps?fps=60",200);
-  assert(pbs_h264_take_restart_request());
-  assert(pbs_h264_take_fps_request(&requested_fps)&&requested_fps==60);
-  pbs_h264_discontinuity();
-  assert(!pbs_h264_server_start_at_rate(18092,2560,1440,60,sps,sizeof sps,pps,sizeof pps));
-  request("GET","/config.json",200);
-  assert(strstr(response,"\"fps\":60")&&strstr(response,"\"fps_error\":false"));
-
   int requested_kbps=0;
   pbs_h264_set_bitrate(10000,15000);
   pbs_h264_enable_live_bitrate();
@@ -129,7 +96,6 @@ int main(void) {
 
   request("POST","/record/start",200);
   request("POST","/capture/profile?height=1080",409);
-  request("POST","/capture/fps?fps=30",409);
   request("POST","/capture/bitrate?kbps=10000",409);
   request("POST","/record/stop",200);
   request("POST","/capture/profile?height=2160",200);
@@ -137,5 +103,5 @@ int main(void) {
   request("GET","/config.json",200);
   assert(strstr(response,"\"height\":1440")&&strstr(response,"\"profile_error\":true")&&strstr(response,"\"profile_error_height\":2160"));
   pbs_h264_server_stop();pbs_h264_server_wait();
-  puts("Profile, frame-rate and live-bitrate transitions, feature mapping, rollback state and recording conflicts verified");
+  puts("Profile and live-bitrate transitions, feature mapping, rollback state and recording conflicts verified");
 }

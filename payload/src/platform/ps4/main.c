@@ -278,7 +278,6 @@ int main(int argc, char **argv) {
   fprintf(log, "PBS PS4 startup argc=%d argv=%p\n", argc, (void *)argv);
   int height = PBS_PS4_CAPTURE_HEIGHT;
   int width = (int)pbs_ps4_width_for_height((unsigned)height);
-  int capture_fps = PBS_PS4_CAPTURE_FPS;
   int bitrate_kbps = PBS_PS4_DEFAULT_BITRATE_KBPS;
   int port = PBS_HTTP_DEFAULT_PORT, status = 1, initialized = 0, started = 0;
   unsigned seconds = 0;
@@ -308,7 +307,7 @@ int main(int argc, char **argv) {
     else port = (int)number;
   }
   fprintf(log, "PBS PS4 fw=%08x %dx%d%d port=%d seconds=%u usage=%d paste=%d\n",
-          kernel_get_fw_version(), width, height, capture_fps, port, seconds,
+          kernel_get_fw_version(), width, height, PBS_PS4_CAPTURE_FPS, port, seconds,
           PBS_PS4_CAPTURE_USAGE, PBS_PS4_IMAGE_PASTE);
   const pbs_ps4_firmware *firmware = pbs_ps4_firmware_find(kernel_get_fw_version());
   if (!firmware) {
@@ -342,7 +341,6 @@ int main(int argc, char **argv) {
   int recovery_failed = 0;
   unsigned char *frame = NULL;
   int quality_restart = 0, bitrate_restart_pending = 0;
-  uint64_t pts90k = 0;
 #ifdef PBS_PS4_CAPTURE_SECONDS
   FILE *smoke = NULL;
   uint64_t smoke_bytes = 0;
@@ -364,12 +362,11 @@ int main(int argc, char **argv) {
   unsigned profile_mask = pbs_capture_profile_bit(360) |
       pbs_capture_profile_bit(540) | pbs_capture_profile_bit(720);
   if (neo_mode) profile_mask |= pbs_capture_profile_bit(1080);
+#if PBS_PS4_CAPTURE_FPS == 60
   pbs_h264_enable_profile_mask(profile_mask);
-#if !PBS_PS4_REMOTE_1080 && !PBS_PS4_LOW_MEMORY
-  pbs_h264_enable_fps();
-#endif
   pbs_h264_set_bitrate(bitrate_kbps, 15000);
   pbs_h264_enable_live_bitrate();
+#endif
   fprintf(log, "PS4 model neo=%d profiles_mask=%x\n", neo_mode, profile_mask);
   ps4_static_state(log, "after remote request");
 #if PBS_PS4_DAEMON_DUMP
@@ -410,10 +407,15 @@ capture_open:
   }
   fprintf(log, "Low-memory 1080p30: request[0x30]=%u; native 24MiB pool, Neo budget flag disabled\n", params[0x30/4]);
 #else
-  if (pbs_ps4_make_video_request_ex(params, (unsigned)height, (unsigned)capture_fps,
-      (unsigned)bitrate_kbps, PBS_PS4_CAPTURE_USAGE, PBS_PS4_IMAGE_PASTE)) {
+#if PBS_PS4_CAPTURE_FPS == 30
+  if (pbs_ps4_make_video_request_at_rate(params, (unsigned)height, PBS_PS4_CAPTURE_USAGE,
+                                 PBS_PS4_IMAGE_PASTE, PBS_PS4_CAPTURE_FPS)) {
+#else
+  if (pbs_ps4_make_video_request_at_bitrate(params, (unsigned)height, PBS_PS4_CAPTURE_USAGE,
+                                 PBS_PS4_IMAGE_PASTE, (unsigned)bitrate_kbps)) {
+#endif
     pbs_problem_record(log, PBS_PROBLEM_FATAL, "request", 0, 0,
-        "video request rejected by ABI guard for %dp%d", height, capture_fps);
+        "video request rejected by ABI guard for %dp%d", height, PBS_PS4_CAPTURE_FPS);
     goto cleanup;
   }
 #endif
@@ -561,7 +563,7 @@ capture_open:
                        "frame buffer allocation failed");
     goto capture_retry;
   }
-  if (pbs_h264_server_start_at_rate(port, width, height, capture_fps, sps, sps_len, pps, pps_len)) {
+  if (pbs_h264_server_start_at_rate(port, width, height, PBS_PS4_CAPTURE_FPS, sps, sps_len, pps, pps_len)) {
     fprintf(log, "HTTP server failed on ports %d-%d errno=%d\n",
             port, port + PBS_H264_PORT_SCAN - 1, errno);
     pbs_problem_record(log, PBS_PROBLEM_FATAL, "http", 0, errno,
@@ -582,8 +584,8 @@ capture_open:
   if (retries && pbs_h264_take_restart_request())
     fprintf(log, "Coalesced duplicate HTTP restart received during Avcap reopen\n");
   if (!server_ready) {
-    fprintf(log, "PBS streaming ready: %dx%d%d HTTP port=%d\n", width, height, capture_fps, port);
-    fprintf(stderr, "PBS: PS4 streaming active %dx%d%d on HTTP port %d\n", width, height, capture_fps, port);
+    fprintf(log, "PBS streaming ready: %dx%d%d HTTP port=%d\n", width, height, PBS_PS4_CAPTURE_FPS, port);
+    fprintf(stderr, "PBS: PS4 streaming active %dx%d%d on HTTP port %d\n", width, height, PBS_PS4_CAPTURE_FPS, port);
   }
   server_ready = 1;
   if (!deadline && seconds) deadline = milliseconds() + seconds * 1000ULL;
@@ -694,7 +696,7 @@ capture_open:
         } else { fclose(smoke); smoke = NULL; fprintf(log, "Smoke recording write failed\n"); }
       }
 #endif
-      if (pbs_h264_publish(frame, rc, (uint32_t)pts90k)) {
+      if (pbs_h264_publish(frame, rc, pbs_ps4_pts90k_at_rate(overall_packets, PBS_PS4_CAPTURE_FPS))) {
         fprintf(log, "H264 publish failed after %llu frames; stopping capture (no false streaming success)\n",
                 (unsigned long long)overall_packets);
         pbs_problem_record(log, PBS_PROBLEM_FATAL, "publish", 0, 0,
@@ -702,7 +704,6 @@ capture_open:
         publish_failed = 1;
         break;
       }
-      pts90k += 90000u / (unsigned)capture_fps;
       ++count; total += rc; last_frame = milliseconds();
       ++overall_packets; overall_bytes += rc;
     } else {
@@ -716,7 +717,7 @@ capture_open:
       }
       usleep(1000);
     }
-    int requested_height = 0, requested_fps = 0, requested_kbps = 0;
+    int requested_height = 0, requested_kbps = 0;
     if (pbs_h264_take_profile_request(&requested_height)) {
       unsigned requested_width = pbs_ps4_width_for_height((unsigned)requested_height);
       if (!requested_width) {
@@ -731,19 +732,8 @@ capture_open:
         break;
       }
     }
-    if (pbs_h264_take_fps_request(&requested_fps)) {
-      if (requested_fps != 30 && requested_fps != 60) {
-        pbs_h264_fps_failed();
-      } else {
-        fprintf(log, "Frame-rate change requested: %d -> %d\n", capture_fps, requested_fps);
-        capture_fps = requested_fps;
-        (void)pbs_h264_take_restart_request();
-        quality_restart = needs_restart = 1;
-        break;
-      }
-    }
     if (pbs_h264_take_bitrate_request(&requested_kbps)) {
-      int bitrate_rc = pbs_ps4_set_bitrate(handle, (unsigned)requested_kbps, (unsigned)capture_fps);
+      int bitrate_rc = pbs_ps4_set_bitrate(handle, (unsigned)requested_kbps);
       fprintf(log, "SetInfo(5) bitrate %u kbps -> %08x\n", (unsigned)requested_kbps, (unsigned)bitrate_rc);
       if (bitrate_rc >= 0) {
         bitrate_kbps = requested_kbps;

@@ -393,9 +393,9 @@ int pbs_ps4_keyframe(void *handle) {
   return pbs_ps4_remote_capture_active()
              ? pbs_ps4_remote_keyframe(handle) : -1;
 }
-int pbs_ps4_set_bitrate(void *handle, unsigned bitrate_kbps, unsigned fps) {
+int pbs_ps4_set_bitrate(void *handle, unsigned bitrate_kbps) {
   return pbs_ps4_remote_capture_active()
-             ? pbs_ps4_remote_set_bitrate(handle, bitrate_kbps, fps) : -1;
+             ? pbs_ps4_remote_set_bitrate(handle, bitrate_kbps) : -1;
 }
 #else
 int pbs_ps4_open(void **handle, const void *params) { return open_video(handle, params); }
@@ -415,9 +415,9 @@ int pbs_ps4_keyframe(void *handle) {
   /* RemotePlay +2fb073 requests an intra frame using info type 3. */
   return set_info(handle, 3, NULL, 0);
 }
-int pbs_ps4_set_bitrate(void *handle, unsigned bitrate_kbps, unsigned fps) {
+int pbs_ps4_set_bitrate(void *handle, unsigned bitrate_kbps) {
   uint32_t payload[PBS_PS4_BITRATE_SETINFO_WORDS];
-  if (pbs_ps4_make_bitrate_setinfo(payload, bitrate_kbps, fps)) return -1;
+  if (pbs_ps4_make_bitrate_setinfo(payload, bitrate_kbps)) return -1;
   return set_info(handle, 5, payload, sizeof payload);
 }
 #endif

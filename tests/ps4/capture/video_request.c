@@ -67,49 +67,34 @@ int main(void) {
   assert(pbs_ps4_make_video_request_at_rate(params, 720,0,0,30) < 0);
   assert(pbs_ps4_make_video_request_at_rate(params, 1080,1,0,30) < 0);
   assert(pbs_ps4_make_video_request_at_rate(params, 1080,0,0,45) < 0);
-  static const struct {
-    unsigned height, width, profile30, profile60;
-  } profiles[] = {
-    {360, 640, 13, 17}, {540, 960, 14, 18},
-    {720, 1280, 15, 19}, {1080, 1920, 16, 20}
+  static const struct { unsigned height, width, profile; } profiles[] = {
+    {360, 640, 17}, {540, 960, 18}, {720, 1280, 19}, {1080, 1920, 20}
   };
   for (unsigned i = 0; i < sizeof profiles / sizeof profiles[0]; ++i) {
     assert(pbs_ps4_width_for_height(profiles[i].height) == profiles[i].width);
-    assert(pbs_ps4_profile_id(profiles[i].height, 30) == profiles[i].profile30);
-    assert(pbs_ps4_profile_id(profiles[i].height, 60) == profiles[i].profile60);
-    for (unsigned fps = 30; fps <= 60; fps += 30) {
-      const unsigned profile = fps == 30 ? profiles[i].profile30 : profiles[i].profile60;
-      assert(pbs_ps4_make_video_request_ex(params, profiles[i].height, fps,
-                                           12000, 0, 0) == 0);
-      assert(params[2] == profile && params[3] == profile);
-      assert(params[0x1c / 4] == fps && params[0x54 / 4] == fps);
-      assert(params[0x14 / 4] == 12000000 && params[0x10 / 4] == 10909091);
-      assert(params[0x34 / 4] == 12000000u / 8 / fps);
-      assert(params[0x48 / 4] == 12000000u / 8 / fps);
-      assert(params[0x50 / 4] == 12000000u / fps);
-      assert(params[0x40 / 4] == 4273 && params[0x44 / 4] == 3078);
-      assert(params[0x4c / 4] == (profiles[i].height >= 1080 ? 20 : 25));
-    }
+    assert(pbs_ps4_make_video_request_at_bitrate(params, profiles[i].height, 0, 0, 12000) == 0);
+    assert(params[2] == profiles[i].profile && params[3] == profiles[i].profile);
+    assert(params[0x1c / 4] == 60 && params[0x54 / 4] == 60);
+    assert(params[0x14 / 4] == 12000000 && params[0x10 / 4] == 10909091);
+    assert(params[0x34 / 4] == 25000 && params[0x48 / 4] == 25000);
+    assert(params[0x50 / 4] == 200000);
+    assert(params[0x40 / 4] == 4273 && params[0x44 / 4] == 3078);
+    assert(params[0x4c / 4] == (profiles[i].height >= 1080 ? 20 : 25));
   }
-  assert(pbs_ps4_width_for_height(1440) == 0);
-  assert(pbs_ps4_profile_id(720, 45) == 0 && pbs_ps4_profile_id(1440, 60) == 0);
-  assert(pbs_ps4_make_video_request_ex(params, 720, 45, 12000, 0, 0) == -1);
-  assert(pbs_ps4_make_video_request_ex(params, 360, 30, 999, 0, 0) == -1);
-  assert(pbs_ps4_make_video_request_ex(params, 360, 30, 15001, 0, 0) == -1);
-  assert(pbs_ps4_make_video_request_ex(params, 360, 30, 12000, 1, 0) == 0);
-  assert(params[1] == 1 && params[2] == 13);
+  assert(pbs_ps4_width_for_height(1440) == 0 && pbs_ps4_profile_id(1440) == 0);
+  assert(pbs_ps4_make_video_request_at_bitrate(params, 360, 0, 0, 999) == -1);
+  assert(pbs_ps4_make_video_request_at_bitrate(params, 360, 0, 0, 15001) == -1);
   uint32_t bitrate_info[PBS_PS4_BITRATE_SETINFO_WORDS];
   assert(PBS_PS4_BITRATE_SETINFO_WORDS == 11);
-  assert(pbs_ps4_make_bitrate_setinfo(bitrate_info, 12000, 30) == 0);
+  assert(pbs_ps4_make_bitrate_setinfo(bitrate_info, 12000) == 0);
   assert(bitrate_info[0] == 10909091 && bitrate_info[1] == 12000000);
-  assert(bitrate_info[2] == 50000 && bitrate_info[7] == 50000);
-  assert(bitrate_info[9] == 400000 && bitrate_info[10] == 30);
+  assert(bitrate_info[2] == 25000 && bitrate_info[7] == 25000);
+  assert(bitrate_info[9] == 200000 && bitrate_info[10] == 60);
   for (unsigned i = 0; i < PBS_PS4_BITRATE_SETINFO_WORDS; ++i)
     if (i != 0 && i != 1 && i != 2 && i != 7 && i != 9 && i != 10)
       assert(bitrate_info[i] == 0);
-  assert(pbs_ps4_make_bitrate_setinfo(bitrate_info, 999, 30) == -1);
-  assert(pbs_ps4_make_bitrate_setinfo(bitrate_info, 15001, 30) == -1);
-  assert(pbs_ps4_make_bitrate_setinfo(bitrate_info, 12000, 45) == -1);
+  assert(pbs_ps4_make_bitrate_setinfo(bitrate_info, 999) == -1);
+  assert(pbs_ps4_make_bitrate_setinfo(bitrate_info, 15001) == -1);
   uint32_t expected[PBS_PS4_VIDEO_REQUEST_WORDS];
   assert(!pbs_ps4_make_video_request_at_rate(expected,1080,0,0,30));
   expected[0x30 / 4] = PBS_PS4_MEMORY_COUNT;

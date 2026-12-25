@@ -456,10 +456,9 @@ static void wait_native_ready(unsigned profile) {
   memset(desc, 0, sizeof desc);
   uint16_t width = 1280, height = 720;
   switch (profile) {
-    case 13: case 17: width = 640; height = 360; break;
-    case 14: case 18: width = 960; height = 540; break;
-    case 15: case 19: width = 1280; height = 720; break;
-    case 2: case 16: case 20: case 24: width = 1920; height = 1080; break;
+    case 17: width = 640; height = 360; break;
+    case 18: width = 960; height = 540; break;
+    case 2: case 20: case 24: width = 1920; height = 1080; break;
     default: break;
   }
   memcpy(desc + 4, &width, sizeof width);
@@ -1057,10 +1056,10 @@ int pbs_ps4_remote_keyframe(void *handle) {
                                         (uint64_t[6]){(uint64_t)handle, 3, 0, 0, 0, 0}));
 }
 
-int pbs_ps4_remote_set_bitrate(void *handle, unsigned bitrate_kbps, unsigned fps) {
+int pbs_ps4_remote_set_bitrate(void *handle, unsigned bitrate_kbps) {
   if (!remote_ready() || !handle || !fn_set_info) return -1;
   uint32_t payload[PBS_PS4_BITRATE_SETINFO_WORDS];
-  if (pbs_ps4_make_bitrate_setinfo(payload, bitrate_kbps, fps) ||
+  if (pbs_ps4_make_bitrate_setinfo(payload, bitrate_kbps) ||
       pbs_inject_write_at(&ctx, ctx.scratch + PBS_PS4R_INFO_OFF,
                           payload, sizeof payload))
     return -1;
