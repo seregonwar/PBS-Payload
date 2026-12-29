@@ -5,6 +5,24 @@ numeric version; a release tag may add a suffix (`v0.2.0-beta.1`).
 
 ## Unreleased
 
+### PS5: recover after rest mode
+
+- PBS now rebuilds its stream when the console wakes from rest mode, instead of
+  stopping or staying resident but unreachable until it was injected again. When
+  frames flow again it shows `PBS: service restored` with the dashboard address.
+- A wake-up is detected from `SIGCONT` or a jump in the clocks. PBS reopens the
+  HTTP listener on the same port, reopens it again once the network address is
+  back, and rebuilds the capture with up to 8 spaced attempts.
+- A capture that fails while the console is awake is still never reopened after
+  an incomplete cleanup or a rejected `OpenVideo`. PBS now keeps the HTTP server
+  up for 45 s first, because rest mode breaks the capture before it freezes the
+  payload; the closing message of a real failure is delayed by that time.
+- The virtual controller is registered again on the next viewer connect after a
+  wake-up.
+- The HTTP accept thread no longer ends when its listener fails while the server
+  is running (PS4 and PS5); it reopens the listener.
+- Not yet verified on a console. `inject.txt` records each step.
+
 ### PS5 14.23: exact capture profile, stale resource callback recovery
 
 - Added `payload/src/platform/ps5/offset/1423.c` for firmware `0x14230000`

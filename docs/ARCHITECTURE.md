@@ -21,6 +21,7 @@ payload/
         diagnostics/  Discovery, snapshots, admission and bounded experiments
       ps5/
         main.c        PS5 entry point, capture and audio orchestration
+        standby.*     Rest mode detection, listener reopen, retry policy
   web/                Viewer source, browser muxer and banner
   build/generated/    Embedded viewer and banner headers (ignored)
 tests/

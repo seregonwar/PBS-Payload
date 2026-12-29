@@ -263,6 +263,19 @@ static int destroy_pad(void *unused) {
   pad.unhealthy = 0;
   return 0;
 }
+void pbs_ps5_controller_resume(void) {
+  /* Not ready means startup initialization failed: stay disabled. */
+  if (!pad.ready || pad.uncertain) {
+    return;
+  }
+  if (pad.owned) {
+    /* The device may already be gone, so a failure here is only logged. */
+    log_result("VirtualDeviceDeleteDevice after standby", pad.remove((int)pad.device));
+    pad.owned = 0;
+    pad.device = 0;
+  }
+  pad.unhealthy = 0;
+}
 void pbs_ps5_controller_configure(void) {
   static const pbs_input_backend backend = {connect_pad, write_pad, disconnect_pad, destroy_pad};
   /* Follow the same exact/family selector as video; no copied firmware list. */

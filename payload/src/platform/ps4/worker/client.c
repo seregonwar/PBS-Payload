@@ -135,6 +135,7 @@ static int link_send_full(int fd, const void *buffer, size_t size,
   size_t done = 0;
   while (done < size) {
     ssize_t n = send(fd, in + done, size - done, MSG_NOSIGNAL);
+    if (n < 0 && errno == EINTR) continue;
     if (n <= 0) return -1;
     done += (size_t)n;
   }
@@ -150,6 +151,7 @@ static int link_recv_full(int fd, void *buffer, size_t size,
   size_t done = 0;
   while (done < size) {
     ssize_t n = recv(fd, out + done, size - done, 0);
+    if (n < 0 && errno == EINTR) continue;
     if (n <= 0) return -1;
     done += (size_t)n;
   }

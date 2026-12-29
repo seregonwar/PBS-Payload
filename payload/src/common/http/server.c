@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -54,6 +55,7 @@ static struct {
   int running, listener, port, clients, key_request, rec_pending, width, height, fps;
   int media_clients;
   int restart_request;
+  int listener_reset;
   int profiles_enabled, profile_pending, profile_changing, profile_height, profile_error, profile_error_height;
   unsigned profile_mask;
   uint64_t generation;
@@ -317,6 +319,18 @@ void pbs_h264_server_stop(void) {
   pthread_cond_broadcast(&live.changed);
   pthread_mutex_unlock(&live.lock);
   pbs_input_stop();
+}
+void pbs_h264_server_rebind(void) {
+  pthread_mutex_lock(&live.lock);
+  if (live.running) {
+    live.listener_reset = 1;
+    if (live.listener >= 0) shutdown(live.listener, SHUT_RDWR);
+    for (int i = 0; i < 16; ++i)
+      if (live.worker_active[i] && live.worker_fd[i] >= 0)
+        shutdown(live.worker_fd[i], SHUT_RDWR);
+    pthread_cond_broadcast(&live.changed);
+  }
+  pthread_mutex_unlock(&live.lock);
 }
 /* Two framings of the same ring:
  * - /frames: [u32 length][u32 pts] big endian before every access unit, for
@@ -770,11 +784,62 @@ done:
   pthread_mutex_unlock(&live.lock);
   return NULL;
 }
+/* SO_REUSEADDR covers TIME_WAIT, not an active listener, so a port owned by
+ * another process still fails. */
+static int open_listener(int port) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return -1;
+  int yes = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+  struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(port),
+                             .sin_addr.s_addr = htonl(INADDR_ANY)};
+  if (!bind(fd, (struct sockaddr *)&addr, sizeof addr) && !listen(fd, 8)) return fd;
+  int error = errno;
+  close(fd);
+  errno = error;
+  return -1;
+}
+/* Accept thread only. Clients know the port, so keep it: no scan here. */
+static int replace_listener(void) {
+  pthread_mutex_lock(&live.lock);
+  int old = live.listener, port = live.port;
+  live.listener = -1;
+  live.listener_reset = 0;
+  pthread_mutex_unlock(&live.lock);
+  if (old >= 0) close(old);
+  int fd = port ? open_listener(port) : -1;
+  if (fd < 0) return -1;
+  pthread_mutex_lock(&live.lock);
+  int keep = live.running;
+  if (keep) live.listener = fd;
+  pthread_mutex_unlock(&live.lock);
+  if (!keep) close(fd);
+  return 0;
+}
 static void *accept_thread(void *arg) {
   (void)arg;
+  int failures = 0;
   while (pbs_h264_server_running()) {
-    int fd = accept(live.listener, NULL, NULL);
-    if (fd < 0) { if (errno == EINTR) continue; break; }
+    pthread_mutex_lock(&live.lock);
+    int listener = live.listener, reset = live.listener_reset;
+    pthread_mutex_unlock(&live.lock);
+    /* A dead listener must not end this thread while the server is running:
+     * the payload would stay resident but unreachable. */
+    if (listener < 0 || reset || failures >= 3) {
+      failures = 0;
+      if (replace_listener()) usleep(250000);
+      continue;
+    }
+    struct pollfd ready = {.fd = listener, .events = POLLIN};
+    int count = poll(&ready, 1, 250);
+    if (!count || (count < 0 && errno == EINTR)) continue;
+    int fd = count > 0 ? accept(listener, NULL, NULL) : -1;
+    if (fd < 0) {
+      if (errno == EINTR) continue;
+      ++failures;
+      usleep(10000);
+      continue;
+    }
+    failures = 0;
     pthread_mutex_lock(&live.lock);
     int slot = -1;
     for (int i = 0; i < 16; ++i) if (!live.worker_active[i]) { slot = i; break; }
@@ -842,23 +907,15 @@ int pbs_h264_server_start_at_rate(int port, int width, int height, int fps,
   pthread_mutex_unlock(&live.lock);
   signal(SIGPIPE, SIG_IGN);
   /* A port owned by another process must not abort the session: walk the
-   * scan window and keep the first port that binds. SO_REUSEADDR covers
-   * TIME_WAIT, not an active listener, so a real conflict still fails. */
+   * scan window and keep the first port that binds. */
   int fd = -1, bound_port = 0, last_error = 0;
   for (int candidate = port; candidate < port + PBS_H264_PORT_SCAN && candidate <= 65535; ++candidate) {
-    int probe = socket(AF_INET, SOCK_STREAM, 0);
-    if (probe < 0) { last_error = errno; break; }
-    int yes = 1; setsockopt(probe, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
-    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(candidate),
-                               .sin_addr.s_addr = htonl(INADDR_ANY)};
-    if (!bind(probe, (struct sockaddr *)&addr, sizeof addr) && !listen(probe, 8)) {
-      fd = probe; bound_port = candidate; break;
-    }
+    fd = open_listener(candidate);
+    if (fd >= 0) { bound_port = candidate; break; }
     last_error = errno;
-    close(probe);
   }
   if (fd < 0) { errno = last_error; return -1; }
-  live.listener = fd; live.port = bound_port; live.running = 1; live.started = milliseconds();
+  live.listener = fd; live.listener_reset = 0; live.port = bound_port; live.running = 1; live.started = milliseconds();
   live.last_keyframe_ms = live.last_key_request_ms = live.started;
   live.key_request = 1;
   live.width = width; live.height = height; live.fps = fps;

@@ -57,6 +57,7 @@ run ps5-worker tests/ps5/worker_boot.c payload/src/platform/ps5/worker.c payload
 "$out/ps5-worker" handle-read
 "$out/ps5-worker" exit-failure
 run ps5-capture-fallback tests/ps5/test_capture_fallback.c
+run ps5-standby tests/ps5/standby.c
 run ps5-session-report tests/ps5/session_report.c payload/src/platform/ps5/session_report.c payload/src/common/diagnostics/problem_log.c
 run worker-probe -DPBS_PS4 tests/ps4/diagnostics/worker_probe.c payload/src/platform/ps4/diagnostics/worker_probe.c
 for worker in 0 1; do
@@ -90,6 +91,7 @@ python3 payload/embed_assets.py
 "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -Ipayload/src tests/media/rtp_packetizer.cpp -o "$out/rtp-packetizer"
 "$out/rtp-packetizer"
 run http-shutdown -pthread tests/http/shutdown.c payload/src/common/http/server.c payload/src/common/input/controller.c
+run http-rebind -pthread tests/http/rebind.c payload/src/common/http/server.c payload/src/common/input/controller.c
 run http-frame-rate -pthread tests/http/frame_rate.c payload/src/common/http/server.c payload/src/common/input/controller.c
 run http-port-scan -pthread tests/http/port_scan.c payload/src/common/http/server.c payload/src/common/input/controller.c
 run http-banner -pthread tests/http/banner.c payload/src/common/http/server.c payload/src/common/input/controller.c
@@ -98,6 +100,8 @@ run http-keyframe-refresh -pthread -Wl,--wrap=clock_gettime tests/http/keyframe_
 run http-stream-jitter -pthread -Wl,--wrap=send -Wl,--wrap=sendto tests/http/stream_jitter.c payload/src/common/http/server.c payload/src/common/input/controller.c
 "$out/http-stream-jitter" --rtp
 run http-profiles -pthread tests/http/profiles.c payload/src/common/http/server.c payload/src/common/input/controller.c
+# Includes the payload's main.c, which is not kept clean for host compilers.
+run ps5-standby-recovery -pthread -Wno-error tests/ps5/standby_recovery.c payload/src/common/http/server.c payload/src/common/input/controller.c payload/src/common/diagnostics/problem_log.c payload/src/platform/ps5/session_report.c payload/src/platform/ps5/offset/*.c -lm
 run http-controller -pthread tests/http/controller.c payload/src/common/http/server.c payload/src/common/input/controller.c
 if command -v node >/dev/null 2>&1; then
   node tests/media/h264_mux_rate.js

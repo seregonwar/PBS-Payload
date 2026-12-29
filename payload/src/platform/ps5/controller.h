@@ -29,6 +29,9 @@ int pbs_ps5_controller_prepare(void);
 int pbs_ps5_controller_registration_crashed(void);
 /* Forget a previous crash; the next registration is attempted again. */
 void pbs_ps5_controller_clear_crash(void);
+/* Forget the virtual device after rest mode; the next viewer connect adds a
+ * new one. Does not initialize libScePad again. Pass to pbs_input_reset(). */
+void pbs_ps5_controller_resume(void);
 #else
 static inline void pbs_ps5_controller_configure(void) {
   /* The common HTTP routes report unsupported without a configured backend. */
@@ -36,4 +39,5 @@ static inline void pbs_ps5_controller_configure(void) {
 static inline int pbs_ps5_controller_prepare(void) { return -1; }
 static inline int pbs_ps5_controller_registration_crashed(void) { return 0; }
 static inline void pbs_ps5_controller_clear_crash(void) {}
+static inline void pbs_ps5_controller_resume(void) {}
 #endif

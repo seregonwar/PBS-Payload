@@ -288,7 +288,8 @@ routes require `X-PBS-Input: 1`. State bodies contain eight unsigned decimal CSV
 fields: `sequence,buttons,lx,ly,rx,ry,l2,r2`. Stick centres are 128, axes and
 triggers range from 0 to 255, and sequence numbers must advance modulo 2^32.
 Keep sending state at least every 100 ms while connected. Deletion happens only
-at payload shutdown; if it fails, `cleanup_required` and `last_rc` report it in
+at payload shutdown and after rest mode, when the next connect registers a new
+device; if it fails at shutdown, `cleanup_required` and `last_rc` report it in
 status and the log.
 
 ## Files on the console (PS5)
@@ -308,6 +309,11 @@ Only one PBS runs per console: injecting it again while it streams shows a
 notification and leaves the running instance untouched. The guard is a
 loopback socket that the kernel releases on exit, crashes included, so no stale
 lock is ever left behind.
+
+PBS stays loaded through rest mode. After wake-up it reopens the dashboard on the
+same port, rebuilds the capture and shows `PBS: service restored`; a connected
+viewer reconnects on its own. If the capture does not come back after 8 attempts,
+PBS stops and has to be injected again.
 
 When opening an issue, attach `inject.txt` and `problems.txt`.
 

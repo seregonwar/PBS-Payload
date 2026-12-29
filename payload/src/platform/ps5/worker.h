@@ -13,3 +13,8 @@ int pbs_ps5_worker_boot(pbs_inject_t *ctx, FILE *log);
 /* Stop and join the worker, release its private mapping and remove the RPC
  * hooks. The only target stop after boot is this bounded final cleanup. */
 int pbs_ps5_worker_shutdown(FILE *log);
+
+/* After rest mode only: forget a worker that can no longer be reached, so a
+ * new one can be booted. The old thread and mapping are not touched; if
+ * SceRemotePlay survived, its 16 KiB mapping leaks. */
+void pbs_ps5_worker_abandon(FILE *log);

@@ -197,6 +197,12 @@ int main(int argc, char **argv) {
     assert(pbs_ps5_worker_shutdown(log) && exited == 1);
     ctx = context();
     assert(pbs_ps5_worker_boot(&ctx, log) && ctx.attached);
+    /* After rest mode the quarantine is lifted without touching the target. */
+    pbs_ps5_worker_abandon(log);
+    assert(!joined && !unmapped && attached == 0);
+    pbs_ps5_worker_abandon(log);
+    detached = 0;
+    assert(!pbs_ps5_worker_boot(&ctx, log) && ctx.worker && call_hook);
     fclose(log);
     puts("PS5 worker: uncertain RPC exit quarantined without join, unmap or reboot");
     return 0;

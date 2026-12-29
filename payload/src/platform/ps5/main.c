@@ -8,7 +8,9 @@
  * streaming, and an ordered release. A rejected OpenVideo is never retried
  * in the same execution; profile changes reopen only after a clean close.
  * Research and probing commands are not part of this payload. */
+#ifndef PBS_DATA_DIR
 #define PBS_DATA_DIR "/data/pbs"
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -45,6 +47,7 @@
 #include "platform/ps5/worker.h"
 #include "platform/ps5/instance_guard.h"
 #include "platform/ps5/session_report.h"
+#include "platform/ps5/standby.h"
 
 #define PBS_PS5_RUNTIME_REVISION "native-request-v3"
 #define PBS_STRINGIFY_VALUE(value) #value
@@ -222,6 +225,7 @@ static void session_begin(const char *arguments, int controller_enabled,
 /* Close the report with an Apple-style termination block. Returns status so
  * every exit path can read `return session_end(1, "...")`. */
 static int session_end(int status, const char *termination) {
+  pbs_standby_stop();
   if (!session_started || session_ended) return status;
   session_ended = 1;
   FILE *report = open_report("inject.txt", "a");
@@ -262,6 +266,87 @@ static int live_server_started;
 static char stream_failure[96];
 static int live_profile_ready;
 static int bitrate_after_start;
+static int instance_fd = -1;
+
+/* Rest mode recovery, capture thread only (see standby.h). */
+static struct {
+  unsigned seen;     /* last wake-up handled */
+  unsigned attempts; /* capture attempts since that wake-up */
+  int active;        /* still rebuilding after that wake-up */
+  int announce;      /* no frame published since that wake-up */
+  int stale_callback; /* a lost session may have left PBS's own callback */
+} standby;
+
+static int standby_resumed(void) {
+  return standby.active || pbs_standby_generation() != standby.seen;
+}
+
+/* Watcher thread. The guard socket may not have survived either. */
+static void standby_renew_guard(void) {
+  if (instance_fd >= 0) close(instance_fd);
+  (void)pbs_instance_acquire(&instance_fd, PBS_INSTANCE_GUARD_PORT);
+}
+
+static void standby_log(const char *text) {
+  FILE *f = open_report("inject.txt", "a");
+  if (!f) return;
+  fprintf(f, "%s\n", text);
+  pbs_session_sync(f);
+  fclose(f);
+}
+
+/* Decide whether a lost capture may be opened again. Reopening after a failed
+ * cleanup or a rejected OpenVideo stays forbidden while the console is awake;
+ * a wake-up lifts that, for a bounded number of attempts. With `hold`, wait
+ * for a wake-up first: entering rest mode breaks the capture before the
+ * process is frozen. Returns 1 after the retry delay, 0 to give up. */
+static int standby_wait(int hold) {
+  if (!live_server_started || !pbs_h264_server_running()) return 0;
+  unsigned now = pbs_standby_generation();
+  if (!standby.active && now == standby.seen) {
+    if (!hold) return 0;
+    standby_log("Capture lost; holding the HTTP server in case the console is entering rest mode");
+    /* Counted in slices, not by the clock: rest mode must not use it up. */
+    for (unsigned waited = 0; now == standby.seen && waited < PBS_STANDBY_HOLD_MS; waited += 100) {
+      usleep(100000);
+      if (!pbs_h264_server_running()) return 0;
+      now = pbs_standby_generation();
+    }
+    if (now == standby.seen) return 0;
+  }
+  for (;;) {
+    if (now != standby.seen) {
+      standby.seen = now;
+      standby.attempts = 0;
+      standby.active = standby.announce = 1;
+      standby_log("Console woke from rest mode; rebuilding the capture");
+    }
+    const unsigned delay = pbs_standby_retry_delay(standby.attempts);
+    if (!delay) {
+      /* From here on the rules for an awake console apply again. */
+      standby.active = 0;
+      standby_log("Capture did not come back after rest mode; no more extra attempts");
+      return 0;
+    }
+    standby.attempts++;
+    for (unsigned waited = 0; now == standby.seen && waited < delay; waited += 100) {
+      usleep(100000);
+      if (!pbs_h264_server_running()) return 0;
+      now = pbs_standby_generation();
+    }
+    if (now == standby.seen) return 1;
+  }
+}
+
+static int standby_recover(int hold) {
+  if (!standby_wait(hold)) return 0;
+  FILE *f = open_report("inject.txt", "a");
+  pbs_ps5_worker_abandon(f);
+  if (f) fclose(f);
+  /* Capture is released here, so this does not contend with it. */
+  if (standby.attempts == 1) pbs_input_reset(pbs_ps5_controller_resume);
+  return 1;
+}
 
 static const char *fmt_rc(long rc);
 
@@ -530,6 +615,8 @@ static int capture_stream(FILE *f, pbs_inject_t *ctx, uint64_t handle, int secon
             if (!server_rc) {
               const int first_start = !live_server_started;
               live_server_started = 1;
+              if (first_start && pbs_standby_start(notify, standby_renew_guard))
+                fprintf(f, "Standby watcher unavailable; the listener is not reopened after rest mode\n");
               live_profile_ready = 1;
               stream_failure[0] = 0;
               if (bound_port && bound_port != port)
@@ -566,6 +653,11 @@ static int capture_stream(FILE *f, pbs_inject_t *ctx, uint64_t handle, int secon
     const uint64_t video_clock_start = capture_clock_90k();
     while ((serving ? pbs_h264_server_running() && (!stress_live || capture_clock_ms() < until)
                     : capture_clock_ms() < until) && !ctx->asserted) {
+      if (serving && pbs_standby_generation() != standby.seen) {
+        fprintf(f, "Console woke from rest mode; reopening the capture session\n");
+        recover = 1;
+        break;
+      }
       if (serving && pbs_h264_take_restart_request()) { recover = 1; fprintf(f, "capture restart requested\n"); break; }
       int key_requested = serving && pbs_h264_take_keyframe_request();
       int stress_key = (!serving || stress_live) && stress_keyframe_period &&
@@ -597,6 +689,11 @@ static int capture_stream(FILE *f, pbs_inject_t *ctx, uint64_t handle, int secon
             fprintf(f, "frame publish failed\n");
             break;
           }
+          if (standby.announce) {
+            standby.active = standby.announce = 0;
+            fprintf(f, "Capture restored after rest mode (attempt %u)\n", standby.attempts);
+            pbs_standby_capture_restored(standby.seen);
+          }
         } else if (fwrite(frame, 1, bytes, out) != (size_t)bytes) break;
         total += bytes;
         frames++;
@@ -622,6 +719,9 @@ static int capture_stream(FILE *f, pbs_inject_t *ctx, uint64_t handle, int secon
     measurement_end = capture_clock_ms();
     fprintf(f, "Stop() -> %s\n", fmt_rc(sr));
   }
+  /* An unanswered remote call is what rest mode looks like from here. Keep the
+   * HTTP server; the caller decides whether the capture may be reopened. */
+  if (serving && capture_call_uncertain && pbs_h264_server_running()) recover = 1;
   if (serving) {
     if (recover) pbs_h264_discontinuity();
     else pbs_h264_server_stop();
@@ -775,7 +875,6 @@ int main(int argc, char **argv) {
 
   /* Before touching any file: a running instance owns /data/pbs/inject.txt
    * and the capture resources, so a second one must stop here. */
-  int instance_fd = -1;
   pbs_instance_state instance = pbs_instance_acquire(&instance_fd, PBS_INSTANCE_GUARD_PORT);
   if (instance == PBS_INSTANCE_RUNNING) {
     notify("PBS is already running.\nUse its dashboard, or stop it before injecting again.");
@@ -898,6 +997,7 @@ int main(int argc, char **argv) {
     }
     pbs_capture_profile previous_profile = {width, height, capture_feature};
     int changing_profile = 0;
+    uint32_t last_video_mode = 0, admitted_video_mode = 0;
     if (live_request) pbs_h264_enable_profile_mask(pbs_ps5_legacy_resolution_modes(capture_firmware)?11u:PBS_CAPTURE_PROFILES_ALL);
     /* Diagnostic native frame-rate enum: 0=30, 1=60; 2 is unverified.
      * Streaming keeps the verified 60 fps profile and matching timestamps. */
@@ -921,11 +1021,19 @@ avopen_retry:;
     /* Set when the admitted session's video-out mode asks for 1080p before
      * any OpenVideo; cleanup then retries once at 1080p. */
     int downgrade_before_open = 0;
+    /* Right after wake-up the reported output mode is not trustworthy yet: do
+     * not let it change the automatic profile. */
+    const int display_settling = standby.active &&
+                                 standby.attempts <= PBS_STANDBY_SETTLE_ATTEMPTS;
     live_profile_ready = 0;
     int owned_session_closed = 1;
     int dump_this_open = 0;
     FILE *f = open_report("inject.txt", "a");
-    if (!f) return session_end(1, "report could not be reopened");
+    if (!f) {
+      if (standby_recover(0)) goto avopen_retry;
+      if (live_server_started) goto avopen_finished;
+      return session_end(1, "report could not be reopened");
+    }
     session_attempt++;
     pbs_session_section(f, "Capture attempt %u: %dx%d feature %u%s", session_attempt,
                         width, height, capture_feature,
@@ -940,6 +1048,8 @@ avopen_retry:;
       session_problem(f, PBS_PROBLEM_FATAL, "attach", 0,
                       "cannot attach to %s errno=%d (is Remote Play running?)", argv[2], errno);
       fclose(f);
+      if (standby_recover(1)) goto avopen_retry;
+      if (live_server_started) goto avopen_finished;
       return session_end(1, "could not attach to SceRemotePlay");
     }
     unsigned char native_request[0x400];
@@ -955,11 +1065,13 @@ avopen_retry:;
                       "Remote Play worker could not be booted");
       if (ctx.attached) pbs_inject_end(&ctx);
       fclose(f);
+      if (standby_recover(1)) goto avopen_retry;
+      if (live_server_started) goto avopen_finished;
       notify("PBS: Remote Play worker unavailable; capture not started");
       return session_end(1, "Remote Play worker unavailable");
     }
     const intptr_t base = ctx.scratch;
-    if (automatic_resolution && width == 2560 && height == 1440) {
+    if (automatic_resolution && !display_settling && width == 2560 && height == 1440) {
       intptr_t fn_probe_mode = pbs_resolve_in(ctx.pid, "libSceAvcap2.sprx", "sceAvcap2GetVideoOutMode");
       uint32_t output_mode = 0;
       if (fn_probe_mode && !pbs_inject_write_at(&ctx, base + 0x700, &output_mode, sizeof output_mode)) {
@@ -985,6 +1097,8 @@ avopen_retry:;
           (void)pbs_ps5_worker_shutdown(f);
           pbs_inject_end(&ctx);
           fclose(f);
+          if (standby_recover(1)) goto avopen_retry;
+          if (live_server_started) goto avopen_finished;
           notify("PBS: video mode query interrupted. Restart the console before retrying.");
           return session_end(1, "video mode query interrupted");
         }
@@ -1186,9 +1300,10 @@ avopen_retry:;
       long ar = call(&ctx, fn_set, (uint64_t[6]){grant_feature, (uint64_t)callback, 0, 0, 0, 0});
       fprintf(f, "SetCallback(%u) -> %s\n", grant_feature, fmt_rc(ar));
       if (ar != LONG_MIN && pbs_ps5_callback_already_registered(ar) &&
-          session_previous_unclean && !ctx.asserted) {
-        /* The previous PBS run died without ClearCallback, so the stale
-         * registration is PBS's own. Clear it and register ours. */
+          (session_previous_unclean || standby.stale_callback) && !ctx.asserted) {
+        /* The previous PBS run died without ClearCallback, or rest mode cut
+         * this run's cleanup short, so the stale registration is PBS's own.
+         * Clear it and register ours. */
         long cr = call(&ctx, fn_clear, (uint64_t[6]){grant_feature, 0, 0, 0, 0, 0});
         fprintf(f, "ClearCallback(%u) stale -> %s\n", grant_feature, fmt_rc(cr));
         if (cr != LONG_MIN && (int32_t)(uint32_t)cr >= 0 && !ctx.asserted) {
@@ -1208,8 +1323,10 @@ avopen_retry:;
           !pbs_ps5_callback_already_registered(ar)) goto avopen_cleanup;
       if (pbs_ps5_callback_already_registered(ar))
         fprintf(f, "Resource callback already registered; borrowing without ClearCallback ownership\n");
-      else
+      else {
         owned.callback = 1;
+        standby.stale_callback = 0;
+      }
       char state[32] = "RUNNING";
       memcpy(scratch_zero + 0x600, state, sizeof state);
       if (pbs_inject_write(&ctx, scratch_zero, 0x800)) goto avopen_cleanup;
@@ -1244,7 +1361,14 @@ avopen_retry:;
         goto avopen_cleanup;
       }
       fprintf(f, "Params videoOutMode=0x%x\n", video_mode);
-      if (pbs_ps5_can_downgrade_before_open(automatic_resolution, width, height,
+      if (display_settling && !video_mode && last_video_mode) {
+        /* A rejected OpenVideo can lock the encoder: do not try one while the
+         * output that worked before rest mode is still missing. */
+        fprintf(f, "Video output not back yet (was 0x%x); retrying later\n", last_video_mode);
+        goto avopen_cleanup;
+      }
+      admitted_video_mode = video_mode;
+      if (pbs_ps5_can_downgrade_before_open(automatic_resolution && !display_settling, width, height,
                                             capture_firmware, video_mode)) {
         fprintf(f, "Admission videoOutMode=0x%x prefers 1080p; releasing before OpenVideo and retrying at 1080p\n",
                 video_mode);
@@ -1310,6 +1434,7 @@ avopen_retry:;
       if (!strcmp(mode, "avopenfast") && rc != LONG_MIN &&
           (int32_t)(uint32_t)rc >= 0 && h) {
         opened_session = 1;
+        last_video_mode = admitted_video_mode;
         owned_session_closed = 0;
         if (diagnostic_open_only) fprintf(f, "diagnostic open-only: closing handle without starting stream\n");
         else if (argc > 6) capture_stream(f, &ctx, h, atoi(argv[6]), argc > 7 ? atoi(argv[7]) : PBS_HTTP_DEFAULT_PORT, width, height, capture_feature, audio_mode);
@@ -1322,27 +1447,42 @@ avopen_retry:;
       }
     }
 avopen_cleanup:;
+    const int resumed = standby_resumed();
+    if (resumed && !capture_call_uncertain && !ctx.asserted &&
+        (!owned_session_closed || capture_audio_unclosed)) {
+      /* The worker still answers but the handles were refused: they belong to
+       * the session that rest mode ended. Release what PBS still holds. */
+      fprintf(f, "Capture handles lost to rest mode; releasing the remaining resources\n");
+      owned_session_closed = 1;
+      capture_audio_unclosed = 0;
+    }
     if (capture_call_uncertain || capture_audio_unclosed || ctx.asserted) owned.uncertain=1;
     capture_release_context release_ctx={f,&ctx,call,fn_change,fn_clear,fn_term,base+0x600,grant_feature};
     int clear_ok = !pbs_ps5_release_capture(&owned,owned_session_closed,
                                            release_capture_step,&release_ctx);
     if (!clear_ok) {
-      fprintf(f,"Capture cleanup incomplete; no automatic retry or profile change\n");
-      session_problem(f, PBS_PROBLEM_FATAL, "cleanup", 0,
-                      "STOP/ClearCallback/Terminate incomplete; restart the console before retrying");
+      if (owned.callback) standby.stale_callback = 1;
+      if (resumed) {
+        fprintf(f,"Capture cleanup incomplete after rest mode; the old session is abandoned\n");
+      } else {
+        fprintf(f,"Capture cleanup incomplete; no automatic retry or profile change\n");
+        session_problem(f, PBS_PROBLEM_FATAL, "cleanup", 0,
+                        "STOP/ClearCallback/Terminate incomplete; restart the console before retrying");
+      }
     }
     if (pbs_ps5_worker_shutdown(f)) {
       fprintf(f,
               "PS5 worker cleanup incomplete; no automatic retry or profile change\n");
       clear_ok = 0;
     }
-    if (open_attempted && !opened_session)
+    if (open_attempted && !opened_session && !resumed)
       fprintf(f, "OpenVideo failure quarantined; no automatic reopen in this payload execution\n");
     pbs_inject_end(&ctx);
     fclose(f);
     /* Reconfigure only after closing handles, stopping the resource request,
      * clearing its callback and balancing our Initialize reference. */
-    if (changing_profile && !live_profile_ready) {
+    const int profile_refused = changing_profile && !live_profile_ready;
+    if (profile_refused) {
       pbs_h264_profile_failed();
       width = previous_profile.width; height = previous_profile.height;
       capture_feature = previous_profile.feature;
@@ -1372,11 +1512,17 @@ avopen_cleanup:;
     /* A rejected OpenVideo may leave a backend slot occupied even when the
      * public cleanup calls succeed. Reopen only after closing a real handle. */
     int server_running = live_request && pbs_h264_server_running();
-    if (pbs_ps5_can_reopen_capture(clear_ok, ctx.asserted,
-                                   opened_session, server_running)) {
+    const int can_reopen = pbs_ps5_can_reopen_capture(clear_ok, ctx.asserted,
+                                                      opened_session, server_running);
+    /* A refused profile change is an answer, not a console going to sleep. */
+    if ((resumed || !can_reopen) && !ctx.asserted &&
+        standby_recover(!profile_refused)) goto avopen_retry;
+    if (can_reopen) {
       usleep(250000);
       if (pbs_h264_server_running()) goto avopen_retry;
     }
+avopen_finished:
+    pbs_standby_stop(); /* no listener reopen or message while shutting down */
     if (live_request) { pbs_h264_server_stop(); pbs_h264_server_wait(); }
     pbs_input_shutdown();
     const char *closing = live_server_started ? "PBS: streaming stopped"
