@@ -37,6 +37,9 @@ int pbs_h264_take_keyframe_request(void);
 void pbs_h264_server_stop(void);
 /* Call from the capture thread after stop, before the payload can unload. */
 void pbs_h264_server_wait(void);
+/* Reopen the listener on the same port and drop every client, keeping the
+ * server running. Any thread; the accept thread does the work. */
+void pbs_h264_server_rebind(void);
 void pbs_h264_discontinuity(void);
 int pbs_h264_take_restart_request(void);
 /* Only enable on backends that can reopen all advertised capture profiles. */

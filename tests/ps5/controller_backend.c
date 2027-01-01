@@ -224,6 +224,28 @@ int main(void) {
   assert(!destroy_pad(NULL) && !pad.privileged);
 
   reset();
+  /* Rest mode: the old device is dropped even when its deletion fails, the
+   * library is not initialized again, and the next connect adds a device. */
+  assert(!pbs_ps5_controller_prepare() && !connect_pad(NULL) && add_calls == 1);
+  insert_rc = -10;
+  assert(write_pad(NULL, &state) == -10 && pad.unhealthy);
+  insert_rc = 0;
+  delete_rc = -11;
+  pbs_ps5_controller_resume();
+  assert(!pad.owned && !pad.unhealthy && delete_calls == 1 && init_calls == 1);
+  pbs_ps5_controller_resume();
+  assert(delete_calls == 1);
+  assert(!connect_pad(NULL) && add_calls == 2 && init_calls == 1 && !write_pad(NULL, &state));
+  delete_rc = 0;
+  assert(!destroy_pad(NULL));
+
+  reset();
+  init_rc = -7;
+  assert(pbs_ps5_controller_prepare() == -7);
+  pbs_ps5_controller_resume();
+  assert(pad.unhealthy && connect_pad(NULL) && !add_calls);
+
+  reset();
   invalid_id = 1;
   assert(!pbs_ps5_controller_prepare());
   assert(connect_pad(NULL) && pad.uncertain);

@@ -164,6 +164,16 @@ void pbs_input_shutdown(void) {
   }
   pthread_mutex_unlock(&input.lock);
 }
+void pbs_input_reset(void (*reset_backend)(void)) {
+  pthread_mutex_lock(&input.lock);
+  input.active = input.pending = input.owned = input.cleanup_required = 0;
+  input.last_rc = 0;
+  memset(input.token, 0, sizeof input.token);
+  if (reset_backend) {
+    reset_backend();
+  }
+  pthread_mutex_unlock(&input.lock);
+}
 static int new_token(char token[PBS_INPUT_TOKEN_SIZE]) {
   unsigned char random[16];
   size_t used = 0;

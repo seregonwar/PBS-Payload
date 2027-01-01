@@ -155,7 +155,7 @@ $sourceNames = if ($Kind -eq 'dump') {
   @('platform/ps5/module_dump.c', 'tools/dump/ps5/dump_main.c')
 } else {
   @('platform/ps5/main.c', 'platform/ps5/offset_dump.c', 'platform/ps5/module_dump.c',
-    'platform/ps5/request_template.c', 'platform/ps5/worker.c', 'platform/ps4/worker/client.c',
+    'platform/ps5/request_template.c', 'platform/ps5/worker.c', 'platform/ps5/standby.c', 'platform/ps4/worker/client.c',
     'platform/ps4/worker/remote.c', 'common/process/inject.c',
     'common/http/server.c', 'common/input/controller.c',
     'common/diagnostics/problem_log.c', 'platform/ps5/session_report.c')

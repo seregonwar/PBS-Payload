@@ -28,6 +28,10 @@ void pbs_input_stop(void);
 void pbs_input_wait(void);
 /* Final teardown after pbs_input_wait(); destroys the persistent device. */
 void pbs_input_shutdown(void);
+/* Drop the viewer session without using the backend, then let `reset_backend`
+ * (may be NULL) discard its device. For a device lost to rest mode: the next
+ * connect registers a new one. */
+void pbs_input_reset(void (*reset_backend)(void));
 int pbs_input_connect(char token[PBS_INPUT_TOKEN_SIZE]);
 int pbs_input_submit(const char *token, uint32_t sequence, const pbs_input_state *state);
 int pbs_input_disconnect(const char *token);

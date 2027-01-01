@@ -295,6 +295,17 @@ int pbs_ps5_worker_boot(pbs_inject_t *ctx, FILE *log) {
   return 0;
 }
 
+void pbs_ps5_worker_abandon(FILE *log) {
+  if (!worker.running && !worker.quarantined && !worker.map) return;
+  if (log)
+    fprintf(log, "PS5 worker: abandoned after standby pid=%d map=%p (not unmapped)\n",
+            (int)worker.pid, (void *)worker.map);
+  pbs_inject_set_worker_hooks(NULL, NULL, NULL);
+  /* If the old thread still exists it returns once its socket is closed. */
+  pbs_worker_link_close(&worker.link);
+  reset_worker();
+}
+
 int pbs_ps5_worker_shutdown(FILE *log) {
   if (worker.quarantined) {
     fprintf(log, "PS5 worker shutdown: quarantined state retained\n");
